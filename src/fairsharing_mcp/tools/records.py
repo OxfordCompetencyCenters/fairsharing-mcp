@@ -167,6 +167,16 @@ async def get_record(
                         if assoc_truncated
                         else "Complete: all associations for this record are included above."
                     ),
+                    "maintainer_count": (
+                        len(record["maintainers"])
+                        if record.get("maintainers") is not None
+                        else None
+                    ),
+                    "maintainer_ids": (
+                        [maintainer["id"] for maintainer in (record.get("maintainers") or [])]
+                        if record.get("maintainers") is not None
+                        else None
+                    ),
                 },
                 indent=2,
             )
