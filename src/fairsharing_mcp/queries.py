@@ -48,6 +48,12 @@ query SearchRecords(
             objectTypes { label }
             createdAt
             metadata
+            maintainers {
+              id
+              username
+              email
+              maintainedRecords { id }
+            }
         }
         totalCount
         totalPages
@@ -89,6 +95,12 @@ query GetRecord($id: ID!) {
         reverseRecordAssociations {
             fairsharingRecord { id name abbreviation registry type status doi }
             recordAssocLabel
+        }
+        maintainers {
+            id
+            username
+            email
+            maintainedRecords { id }
         }
     }
 }

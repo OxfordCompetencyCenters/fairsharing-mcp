@@ -154,18 +154,15 @@ async def get_record(
                         }
                         for p in record.get("publications", [])
                     ],
-                    "association_counts": {
-                        "outgoing": len(raw_out),
-                        "incoming": len(raw_in),
-                    },
-                    "record_associations": _assoc_json(raw_out, "linkedRecord"),
-                    "reverse_record_associations": _assoc_json(raw_in, "fairsharingRecord"),
-                    "associations_truncated": assoc_truncated,
-                    "associations_note": (
-                        f"Association lists capped at {assoc_cap} per direction. "
-                        "Call fairsharing_list_associations for the complete, paginated set."
-                        if assoc_truncated
-                        else "Complete: all associations for this record are included above."
+                    "maintainer_count": (
+                        len(record["maintainers"])
+                        if record.get("maintainers") is not None
+                        else None
+                    ),
+                    "maintainer_ids": (
+                        [maintainer["id"] for maintainer in (record.get("maintainers") or [])]
+                        if record.get("maintainers") is not None
+                        else None
                     ),
                 },
                 indent=2,
