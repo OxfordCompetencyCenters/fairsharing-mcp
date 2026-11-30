@@ -198,6 +198,10 @@ def format_record_detail(record: dict) -> str:
     lines.append(f"- **Type:** {_format_type(record.get('type')) or 'N/A'}")
     lines.append(f"- **Status:** {_format_status(record.get('status'))}")
 
+    maintainers = record.get("maintainers")
+    if maintainers is not None:
+        lines.append(f"- **Maintainer count:** {len(maintainers)}")
+
     doi = record.get("doi")
     url = build_fairsharing_url(doi)
     if url and doi:
