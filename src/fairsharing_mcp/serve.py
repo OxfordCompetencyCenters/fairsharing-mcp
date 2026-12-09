@@ -590,6 +590,13 @@ def main() -> None:
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         stream=sys.stderr,
     )
+    # Load .env from the working directory (startup.sh cd's to the app folder) before
+    # reading any setting. app.py's own load_dotenv() searches next to the installed
+    # package, which misses the project's .env after a non-editable pip install.
+    # Real environment variables always win over .env.
+    from dotenv import find_dotenv, load_dotenv
+
+    load_dotenv(find_dotenv(usecwd=True))
     mode = get_deploy_mode()
     port = get_port()
     logger.info("FAIRsharing deploy mode=%s port=%s", mode, port)

@@ -9662,5 +9662,31 @@ class TestMcpApiKeyAuth(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"X-API-Key": self.config.mcp_api_key', src)
 
 
+class TestServeReadsDotenv(unittest.TestCase):
+    """Self-hosted servers keep settings in .env; serve must read it before DEPLOY_MODE."""
+
+    def test_settings_come_from_dotenv_in_working_directory(self):
+        import tempfile
+
+        from fairsharing_mcp import serve
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pathlib.Path(tmp, ".env").write_text("DEPLOY_MODE=mcp\nPORT=8131\nMCP_API_KEYS=k\n")
+            cwd = os.getcwd()
+            try:
+                os.chdir(tmp)
+                with (
+                    patch.dict(os.environ, {}, clear=False),
+                    patch("fairsharing_mcp.serve.run_mcp_http") as run_http,
+                ):
+                    for name in ("DEPLOY_MODE", "PORT", "WEBSITES_PORT", "MCP_API_KEYS"):
+                        os.environ.pop(name, None)
+                    serve.main()
+                    self.assertEqual(os.environ["MCP_API_KEYS"], "k")
+            finally:
+                os.chdir(cwd)
+        run_http.assert_called_once_with(8131)
+
+
 if __name__ == "__main__":
     unittest.main()

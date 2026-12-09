@@ -412,7 +412,7 @@ pytest` adds it for the run. `FAIRSHARING_API_KEY` must be set to some value (a 
 the client. No test makes a real API call.
 
 ```bash
-# Run all tests (expected: 371 passed)
+# Run all tests (expected: 372 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Run specific tests

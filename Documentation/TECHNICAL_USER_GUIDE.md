@@ -387,10 +387,10 @@ If you add a new tool that uses `advancedSearch` with a fallback, use `timeout=9
 
 ## 6. Testing: Patterns and Anti-Patterns
 
-The test suite has 371 tests, all in one file (`tests/test_server.py`), all using the same mock structure. Once you understand that structure, you can write a correct test in a few minutes without reading the full file.
+The test suite has 372 tests, all in one file (`tests/test_server.py`), all using the same mock structure. Once you understand that structure, you can write a correct test in a few minutes without reading the full file.
 
 **Running it:** pytest is not a declared dependency, so use
-`uv run --with pytest python -m pytest tests/test_server.py` (expected: 371 passed).
+`uv run --with pytest python -m pytest tests/test_server.py` (expected: 372 passed).
 `FAIRSHARING_API_KEY` must be set to *some* value — four tests call `app.get_client()`
 without patching it. A local `.env` covers this; elsewhere use `FAIRSHARING_API_KEY=dummy`.
 See TECHNICAL_DOCUMENTATION.md §10.6 for details.
@@ -764,7 +764,7 @@ This section is a fast-scan reference for developers who know what they want to 
 
 ## Where to Go From Here
 
-The 371 tests in `tests/test_server.py` are the most comprehensive collection of worked examples for every tool in the codebase. If you are unsure how a specific tool is supposed to behave, reading its test is faster than reading its implementation.
+The 372 tests in `tests/test_server.py` are the most comprehensive collection of worked examples for every tool in the codebase. If you are unsure how a specific tool is supposed to behave, reading its test is faster than reading its implementation.
 
 `CLAUDE.md` in the project root has the command-line quick reference: how to run tests, run the linter, and start the server.
 
