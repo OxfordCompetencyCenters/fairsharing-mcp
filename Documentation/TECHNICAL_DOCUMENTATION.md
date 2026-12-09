@@ -19,22 +19,23 @@
 
 ## 1. Executive Summary
 
-The FAIRsharing MCP Server is a Model Context Protocol (MCP) server that exposes the [FAIRsharing](https://fairsharing.org) GraphQL API as **96 structured tools** across **11 domain modules**. FAIRsharing is a curated registry of data standards, databases, and policies for the life sciences, used by researchers, funders, and journal publishers to discover and evaluate FAIR (Findable, Accessible, Interoperable, Reusable) resources.
+The FAIRsharing MCP Server is a Model Context Protocol (MCP) server that exposes the [FAIRsharing](https://fairsharing.org) GraphQL API as **100 structured tools** across **14 tool modules** (plus the optional `fairsharing_ask`). FAIRsharing is a curated registry of data standards, databases, and policies for the life sciences, used by researchers, funders, and journal publishers to discover and evaluate FAIR (Findable, Accessible, Interoperable, Reusable) resources.
 
 ### Key Metrics
 
 | Metric | Value |
 |--------|-------|
-| Total MCP tools | 96 |
-| Tool modules | 11 |
-| Supporting modules | 10 |
-| Lines of code (source) | 18,207 |
-| Lines of code (tests) | 7,781 |
-| Test count | 282 |
-| GraphQL query constants | 27 |
+| Total MCP tools | 100 (101 with `FAIRSHARING_ASK_ENABLED=true`) |
+| Tool modules | 14 |
+| Supporting modules | 13 |
+| Skills (`SKILL.md` playbooks) | 4 |
+| Lines of code (source) | 23,543 |
+| Lines of code (tests) | 9,995 |
+| Test count | 391 |
+| GraphQL query constants | 28 |
 | Graph algorithms | 8 (pure Python, no networkx) |
 | Python version | 3.10+ |
-| Dependencies | 3 (mcp, httpx, python-dotenv) |
+| Dependencies | 4 (mcp, httpx, websockets, python-dotenv); `openai-agents` only for `fairsharing_ask` |
 
 ### Technology Stack
 
@@ -410,7 +411,7 @@ The server defines 28 GraphQL query constants, grouped by domain:
 
 ## 5. Tool Modules — Complete Reference
 
-All 98 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
+All tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 - Returns `str` (either markdown or JSON)
 - Accepts `output_format: str = "markdown"` parameter
 - Calls `app.get_client()` at invocation time (not import time)
@@ -586,6 +587,49 @@ All 98 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 
 *Private helper:* `_audit_record_completeness(record)` — registry-specific completeness checklists.
 
+### 5.13 Skill Tools — `skills.py` (2 tools) and `skill_library.py`
+
+| # | Tool | Parameters | Summary |
+|---|------|-----------|---------|
+| 99 | `list_skills` | output_format | Index of the bundled skills: name, when to use, specialist tools |
+| 100 | `get_skill` | name, output_format | One skill's playbook (Markdown body of its `SKILL.md`) |
+
+Skills live in `src/fairsharing_mcp/skills/<name>/SKILL.md` (Agent Skills format: front
+matter `name`, `description`, `allowed-tools`, then Markdown). `skill_library.py` parses
+them (`load_skills`, `get_skill`), renders the always-visible index (`skills_index`) and
+defines `CORE_TOOLS`, the chat's slim starting toolset. They are the single source of
+procedural guidance for every consumer:
+
+| Consumer | How it gets skills |
+|----------|--------------------|
+| Streamlit chat / REPL (`clients/providers/openai_agents.py`) | Index in the system prompt; a local `load_skill` function tool; with `CHAT_TOOLSET=slim` the MCP `tool_filter` shows `CORE_TOOLS` plus the `allowed-tools` of loaded skills (re-evaluated every turn). The server's own skill tools are hidden from the chat. |
+| Any MCP client (Claude, VS Code, Copilot Studio) | `FAIRSHARING_INSTRUCTIONS` tells the model to call `fairsharing_list_skills` / `fairsharing_get_skill` |
+| `fairsharing_ask` | Same index and `load_skill`, slim toolset, in-process |
+
+The OpenAI Agents SDK does **not** pass MCP server `instructions` to the model, so guidance
+added only to `FAIRSHARING_INSTRUCTIONS` never reaches our own chat; that is why the chat
+carries the skills index itself.
+
+Computed scores and grades (FAIR score, unified/comprehensive quality, standard and policy
+quality profiles, adoption health, metadata completeness) are printed with
+`formatters.ESTIMATE_NOTE` next to them, and JSON carries `score_note`. In graded tests
+models quoted these as FAIRsharing's own ratings when the caveat sat at the end.
+
+### 5.14 Ask Tool — `ask.py` (1 tool, optional)
+
+| # | Tool | Parameters | Summary |
+|---|------|-----------|---------|
+| 101 | `ask` | question (3–4000 chars) | Our own agent answers the whole question: loads skills, calls this server's tools in-process, returns a direct answer, table, caveats and record links |
+
+Registered only when `FAIRSHARING_ASK_ENABLED=true` and `openai-agents` is installed. It
+uses `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `LLM_MODEL` (default `openai/chat-latest`) via
+the Responses API. Tools are called with `app.mcp.call_tool`, so the agent shares the
+server's cache and 5 req/s budget. The agent never sees `fairsharing_ask` itself. Limits:
+`FAIRSHARING_ASK_TIMEOUT_SECONDS` (default 100, below Copilot Studio's 120 s),
+`FAIRSHARING_ASK_MAX_CONCURRENCY` (default 2) and `FAIRSHARING_ASK_MAX_TURNS` (default 30).
+Every call logs its outcome, seconds, model calls, tokens and skills to stderr. Measured
+live: 17 s and about 76k tokens for a three-skill curation question.
+
 ---
 
 ## 6. Graph Analysis Engine
@@ -753,7 +797,7 @@ Tier 3: Unified Scoring (cross-registry)
 
 ## 8. Output Format System
 
-All 98 tools support dual output via the `output_format` parameter:
+All tools support dual output via the `output_format` parameter:
 
 ### 8.1 Markdown Output (default)
 
@@ -811,6 +855,11 @@ async def some_tool(record_id: int, output_format: str = "markdown") -> str:
 | `FAIRSHARING_DISPLAY_MAX_CHILDREN` | No | 30 | Max hierarchy children |
 | `FAIRSHARING_DISPLAY_MAX_RECOMMENDED` | No | 30 | Max recommended items |
 | `FAIRSHARING_DISPLAY_MAX_DESCRIPTION_CHARS` | No | 300 | Description character limit |
+| `CHAT_TOOLSET` | No | `slim` | Chat clients: `slim` (core tools + skill-unlocked tools) or `full` |
+| `FAIRSHARING_ASK_ENABLED` | No | off | `true` registers `fairsharing_ask` |
+| `FAIRSHARING_ASK_TIMEOUT_SECONDS` | No | 100 | Time budget per `fairsharing_ask` call (10–600) |
+| `FAIRSHARING_ASK_MAX_CONCURRENCY` | No | 2 | Simultaneous `fairsharing_ask` calls (1–16) |
+| `FAIRSHARING_ASK_MAX_TURNS` | No | 30 | Model turns per `fairsharing_ask` call (3–60) |
 
 ### 9.2 Client Defaults
 
@@ -843,7 +892,7 @@ async def some_tool(record_id: int, output_format: str = "markdown") -> str:
 | Test file | `tests/test_server.py` |
 | Shared fixtures | `tests/conftest.py` |
 | Test class | `TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase)` |
-| Total tests | 378 |
+| Total tests | 391 |
 | Test runner | pytest (not a declared dependency — see 10.6) |
 | CI | GitHub CodeQL default setup only; the test suite is **not** run in CI |
 
@@ -937,7 +986,7 @@ calls `load_dotenv()`); in a fresh clone or CI use `FAIRSHARING_API_KEY=dummy`. 
 makes a real network call.
 
 ```bash
-# Full suite (expected: 378 passed)
+# Full suite (expected: 391 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Single test
@@ -1139,6 +1188,15 @@ and **Server URL** = `https://<your-app>.azurewebsites.net/mcp`. For Authenticat
 **API key**, Type **Header**, header name **`X-API-Key`** → **Create**. When the connection
 is created, paste the key. Other MCP clients (Claude Desktop, VS Code) send the same header.
 
+**Two ways for Copilot to use the server.** (a) Copilot's model drives the tools itself,
+guided by the server instructions and the skill tools. (b) Set
+`FAIRSHARING_ASK_ENABLED=true` (with `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `LLM_MODEL` and
+`openai-agents` installed) and Copilot can hand the whole question to `fairsharing_ask`,
+where our own agent and skills answer it. (b) gives our tested answer quality, but every
+Copilot question then spends **our** LLM key and FAIRsharing request budget: watch the
+`fairsharing_ask` log lines. Copilot can see both; to make it prefer (b), say so in the
+Copilot agent's instructions.
+
 **Rotating a key:** set `MCP_API_KEYS=<new>,<old>`, update every client to `<new>`, then
 set `MCP_API_KEYS=<new>`.
 - The launcher depends on `websockets` (bounded `<18`, matching Streamlit). It never imports
@@ -1271,4 +1329,4 @@ All scoring weights are **heuristic, not empirically calibrated**. Output includ
 
 ---
 
-*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 98 tools, 378 tests, 28 GraphQL query constants.*
+*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 100 tools (+ optional `fairsharing_ask`), 391 tests, 28 GraphQL query constants, 4 skills.*

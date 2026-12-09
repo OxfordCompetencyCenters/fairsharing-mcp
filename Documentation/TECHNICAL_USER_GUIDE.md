@@ -12,7 +12,7 @@ FAIRsharing is a curated registry of three types of resources: data standards (f
 
 This server is a FastMCP STDIO server. MCP stands for Model Context Protocol — a protocol that lets LLM clients (Claude Desktop, VS Code Copilot, the included Streamlit app) call structured tools and receive string responses. The transport is stdio: the LLM client launches this process as a subprocess and speaks JSON-RPC over stdin/stdout. That last point has a sharp consequence explained in Section 2.
 
-The server exposes 98 tools. Every tool is an async Python function decorated with `@app.mcp.tool()`. The decoration happens at import time — when Python imports `fairsharing_mcp.tools`, all 97 decorators run and register the tools with FastMCP. After that, `server.py` calls `mcp.run()` and the server waits for requests. The entry point is deliberately thin:
+The server exposes 100 tools (101 with `FAIRSHARING_ASK_ENABLED=true`). Every tool is an async Python function decorated with `@app.mcp.tool()`. The decoration happens at import time — when Python imports `fairsharing_mcp.tools`, all 97 decorators run and register the tools with FastMCP. After that, `server.py` calls `mcp.run()` and the server waits for requests. The entry point is deliberately thin:
 
 ```python
 # server.py — the entire file

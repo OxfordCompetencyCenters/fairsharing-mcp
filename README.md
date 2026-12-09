@@ -1,6 +1,6 @@
 # fairsharing-mcp
 
-An MCP (Model Context Protocol) server that exposes the [FAIRsharing](https://fairsharing.org) GraphQL API as **98 tools** for discovering, analyzing, and comparing data standards, databases, and policies in life sciences research.
+An MCP (Model Context Protocol) server that exposes the [FAIRsharing](https://fairsharing.org) GraphQL API as **100 tools** for discovering, analyzing, and comparing data standards, databases, and policies in life sciences research.
 
 [FAIRsharing](https://fairsharing.org) is a curated registry of standards, databases, and data policies used and recommended by journals, funders, and institutions. This MCP server gives AI assistants structured access to its knowledge graph.
 
@@ -178,10 +178,15 @@ Add to `.vscode/settings.json`:
 | `MCP_API_KEYS` | Yes, for `/mcp` | Comma-separated API keys accepted on `/mcp` (header `X-API-Key`). Unset = every request refused |
 | `MCP_AUTH_DISABLED` | No | `true` opens `/mcp` without a key. Local development only |
 | `MCP_API_KEY` | No | Key the chat clients send to a remote `MCP_SERVER_URL` (set automatically in `both` mode) |
+| `CHAT_TOOLSET` | No | Chat: `slim` (default; 10 core tools, skills unlock more) or `full` (every tool on every call) |
+| `FAIRSHARING_ASK_ENABLED` | No | `true` registers `fairsharing_ask`. Needs `openai-agents` and `OPENAI_API_KEY` (plus `OPENAI_BASE_URL`, `LLM_MODEL` for Lagrange) |
+| `FAIRSHARING_ASK_TIMEOUT_SECONDS` | No | Time budget per `fairsharing_ask` call (default 100; Copilot Studio gives up at 120) |
+| `FAIRSHARING_ASK_MAX_CONCURRENCY` | No | Simultaneous `fairsharing_ask` calls (default 2; others wait) |
+| `FAIRSHARING_ASK_MAX_TURNS` | No | Model turns per `fairsharing_ask` call (default 30) |
 
 See `.env.example` for the full list including display limits.
 
-## Tools (98 total)
+## Tools (100 total, plus optional `fairsharing_ask`)
 
 All tools are prefixed with `fairsharing_` and support both `markdown` (default) and `json` output formats via the `output_format` parameter.
 
@@ -345,6 +350,53 @@ Advanced algorithms operating on a record's local neighborhood graph. Pure Pytho
 | `fairsharing_audit_metadata_completeness` | Audit a record for missing metadata |
 | `fairsharing_batch_audit_metadata` | Batch audit metadata for multiple records |
 
+### Skills (2 tools)
+
+| Tool | Description |
+|------|-------------|
+| `fairsharing_list_skills` | List the expert playbooks (skills) and when to use each |
+| `fairsharing_get_skill` | Load one skill's step-by-step instructions |
+
+### Ask (1 tool, optional, off by default)
+
+| Tool | Description |
+|------|-------------|
+| `fairsharing_ask` | Answer a whole question with our own agent and skills, inside the server. For clients such as Copilot Studio. Registered only when `FAIRSHARING_ASK_ENABLED=true`; spends the operator's LLM key |
+
+## Skills (expert playbooks)
+
+Four **skills** tell the model *how* to answer the hard question types well. They are
+`SKILL.md` files in the open Agent Skills format, in `src/fairsharing_mcp/skills/`:
+
+| Skill | Use it for |
+|-------|------------|
+| `registry-counting` | Counts, filtered sets, landscapes, dashboards: state the scope, give true totals and the baseline, name the records behind every flag |
+| `policy-dmp` | Funder/journal policies and DMPs: exact policy records, requirements at their stated level, complete recommendation lists, several policies at once |
+| `curation-audit` | Maintainers, unclaimed and deprecated records, collection audits, what still points to deprecated records |
+| `resource-evaluation` | Comparing or choosing databases, repositories and standards: recorded facts first, computed scores only as labelled estimates, non-existent records handled honestly |
+
+**How they are delivered.** The model always sees a short index (name + description) and
+loads a skill's body only when a question needs it. This works with any model and any MCP
+client. OpenAI's built-in skills (the shell tool) are not used, because the Lagrange
+endpoint does not pass that tool through.
+
+- **Chat (Streamlit / REPL):** the index is part of the system prompt and the model calls
+  `load_skill`. With `CHAT_TOOLSET=slim` (default) the model starts with 10 core tools and
+  each loaded skill unlocks its specialist tools; `full` shows every tool on every call.
+- **Other MCP clients (Claude, VS Code, Copilot Studio):** the server instructions tell the
+  model to call `fairsharing_list_skills` and `fairsharing_get_skill`.
+- **Copilot Studio, optional:** `fairsharing_ask` (see below) runs our own agent, with the
+  skills, inside the server.
+
+**Measured effect** (15 test questions, graded blind, 9 Dec 2026). Today's setup passed 6
+and was partial on 9. With skills it passed 12 and was partial on 3, and no answer
+presented a computed score as FAIRsharing's. The slim toolset used 39% fewer tokens than
+before (69k vs 112k per question).
+
+**Editing a skill:** change the `SKILL.md`, keep `name` equal to its folder, and list only
+real tool names in `allowed-tools` (a test checks both). Don't put answers to the test
+questions in a skill; describe the method instead.
+
 ## Usage Examples
 
 ### Search for genomics databases
@@ -384,7 +436,7 @@ ranking standards by adoption, policy endorsement, and stability.
 
 ## Output Formats
 
-All 98 tools accept `output_format` parameter:
+All tools accept `output_format` parameter:
 
 - **`"markdown"`** (default) — Human-readable formatted output
 - **`"json"`** — Machine-readable structured data, suitable for programmatic chaining between tools
@@ -398,7 +450,7 @@ server.py -> tools/__init__.py -> tools/*.py -> app.py -> client.py -> FAIRshari
 - **FastMCP** framework; stdio transport by default, streamable HTTP when `MCP_TRANSPORT=streamable-http`
 - **`serve.py`** deployment launcher: chat UI at `/` and MCP at `/mcp` on one port (`DEPLOY_MODE`)
 - **Async GraphQL client** with token bucket rate limiting (5 RPS), LRU response cache (500 entries), connection pooling
-- **98 tools** across 12 domain modules with MCP annotations (`readOnlyHint`, `idempotentHint`, `openWorldHint`)
+- **100 tools** across 14 modules, plus optional `fairsharing_ask`, with MCP annotations (`readOnlyHint`, `idempotentHint`, `openWorldHint`)
 - **Pydantic Field validation** on all tool parameters (range constraints, patterns, descriptions)
 - **Pure Python** graph algorithms (no networkx) — CPU-bound work offloaded to `asyncio.to_thread()`
 - **28 GraphQL query constants** including `advancedSearch` for server-side FAIR indicator filtering
