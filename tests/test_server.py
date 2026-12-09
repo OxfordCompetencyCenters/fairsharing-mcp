@@ -9180,9 +9180,16 @@ class TestListLimitSchemaMatchesCode(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def _cases():
         from fairsharing_mcp import constants as k
+        from fairsharing_mcp.tools.records import get_users
 
         return [
             # tool name, parameter, limit, call with limit+1 items
+            (
+                "fairsharing_get_users",
+                "user_ids",
+                k.MAX_USER_LOOKUP,
+                lambda n: get_users(list(range(1, n + 1))),
+            ),
             (
                 "fairsharing_get_records_batch",
                 "record_ids",
@@ -9686,6 +9693,143 @@ class TestServeReadsDotenv(unittest.TestCase):
             finally:
                 os.chdir(cwd)
         run_http.assert_called_once_with(8131)
+
+
+class TestGetUsers(unittest.IsolatedAsyncioTestCase):
+    """fairsharing_get_users: public profile fields only (upstream issue #2 follow-up)."""
+
+    @staticmethod
+    def _user(uid, n_records, orcid="0000-0001-5306-5690", deactivated=False):
+        return {
+            "user": {
+                "id": uid,
+                "username": f"user{uid}",
+                "orcid": orcid,
+                "deactivated": deactivated,
+                "maintainedRecords": [
+                    {
+                        "id": 1000 + i,
+                        "name": f"Record {i}",
+                        "abbreviation": "R" if i == 0 else None,
+                        "registry": "Database",
+                        "type": "repository",
+                        "status": "ready",
+                    }
+                    for i in range(n_records)
+                ],
+            }
+        }
+
+    def _client(self, responses):
+        client = MagicMock()
+
+        async def query(q, variables):
+            value = responses[variables["id"]]
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        client.query = AsyncMock(side_effect=query)
+        return client
+
+    def test_query_requests_only_safe_fields(self):
+        from fairsharing_mcp.queries import GET_USER_QUERY
+
+        body = GET_USER_QUERY.split("user(id: $id)")[1]
+        fields = set(re.findall(r"[A-Za-z_]+", body))
+        self.assertEqual(
+            fields,
+            {
+                "id",
+                "username",
+                "orcid",
+                "deactivated",
+                "maintainedRecords",
+                "name",
+                "abbreviation",
+                "registry",
+                "type",
+                "status",
+            },
+        )
+        self.assertIn("$id: Int!", GET_USER_QUERY)  # the API's user(id:) takes Int!
+
+    async def test_single_user_lists_every_record(self):
+        from fairsharing_mcp.constants import MAX_USER_RECORDS_SHOWN
+        from fairsharing_mcp.tools.records import get_users
+
+        n = MAX_USER_RECORDS_SHOWN + 5
+        with patch(
+            "fairsharing_mcp.app.get_client", return_value=self._client({7: self._user(7, n)})
+        ):
+            data = json.loads(await get_users([7], output_format="json"))
+            md = await get_users([7])
+        u = data["users"][0]
+        self.assertEqual(u["maintained_record_count"], n)
+        self.assertEqual(len(u["maintained_records"]), n)
+        self.assertIsNone(data["records_shown_per_user"])
+        self.assertEqual(u["orcid_url"], "https://orcid.org/0000-0001-5306-5690")
+        self.assertIn("## user7 (user 7)", md)
+        self.assertIn("Record 0 (R)", md)
+        self.assertNotIn("Showing", md)
+
+    async def test_several_users_capped_with_exact_count_and_remedy(self):
+        from fairsharing_mcp.constants import MAX_USER_RECORDS_SHOWN
+        from fairsharing_mcp.tools.records import get_users
+
+        responses = {
+            7: self._user(7, MAX_USER_RECORDS_SHOWN + 3),
+            8: self._user(8, 0, orcid=None, deactivated=True),
+        }
+        with patch("fairsharing_mcp.app.get_client", return_value=self._client(responses)):
+            data = json.loads(await get_users([7, 8, 7], output_format="json"))
+            md = await get_users([7, 8])
+        by_id = {u["id"]: u for u in data["users"]}
+        self.assertEqual(len(data["users"]), 2)  # duplicate ID fetched once
+        self.assertEqual(by_id[7]["maintained_record_count"], MAX_USER_RECORDS_SHOWN + 3)
+        self.assertEqual(len(by_id[7]["maintained_records"]), MAX_USER_RECORDS_SHOWN)
+        self.assertEqual(by_id[8]["maintained_records"], [])  # empty is [], not omitted
+        self.assertTrue(by_id[8]["deactivated"])
+        self.assertIsNone(by_id[8]["orcid_url"])
+        self.assertIn(
+            f"_Showing {MAX_USER_RECORDS_SHOWN} of {MAX_USER_RECORDS_SHOWN + 3} maintained records.",
+            md,
+        )
+        self.assertIn("user_ids=[7] alone", md)
+        self.assertIn("**Account deactivated:** yes", md)
+        self.assertIn("**ORCID:** Not recorded", md)
+
+    async def test_not_found_and_failures_reported(self):
+        from fairsharing_mcp.tools.records import get_users
+
+        responses = {
+            7: self._user(7, 1),
+            9: FAIRsharingError("GraphQL errors: record not found"),
+            10: FAIRsharingError("Server error: 502"),
+        }
+        with patch("fairsharing_mcp.app.get_client", return_value=self._client(responses)):
+            data = json.loads(await get_users([7, 9, 10], output_format="json"))
+            md = await get_users([7, 9, 10])
+        self.assertEqual(data["not_found_ids"], [9])
+        self.assertEqual(len(data["failed"]), 1)
+        self.assertIn("10:", data["failed"][0])
+        self.assertIn("**Not found:** 9", md)
+        self.assertIn("**Could not fetch:**", md)
+
+    async def test_auth_error_is_surfaced(self):
+        from fairsharing_mcp.tools.records import get_users
+
+        with patch(
+            "fairsharing_mcp.app.get_client",
+            return_value=self._client({7: FAIRsharingAuthError("Invalid API key")}),
+        ):
+            result = await get_users([7])
+        self.assertIn("Invalid API key", result)
+
+    def test_instructions_point_to_tool(self):
+        from fairsharing_mcp.app import FAIRSHARING_INSTRUCTIONS
+
+        self.assertIn("fairsharing_get_users", FAIRSHARING_INSTRUCTIONS)
 
 
 if __name__ == "__main__":

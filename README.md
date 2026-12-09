@@ -1,6 +1,6 @@
 # fairsharing-mcp
 
-An MCP (Model Context Protocol) server that exposes the [FAIRsharing](https://fairsharing.org) GraphQL API as **97 tools** for discovering, analyzing, and comparing data standards, databases, and policies in life sciences research.
+An MCP (Model Context Protocol) server that exposes the [FAIRsharing](https://fairsharing.org) GraphQL API as **98 tools** for discovering, analyzing, and comparing data standards, databases, and policies in life sciences research.
 
 [FAIRsharing](https://fairsharing.org) is a curated registry of standards, databases, and data policies used and recommended by journals, funders, and institutions. This MCP server gives AI assistants structured access to its knowledge graph.
 
@@ -181,7 +181,7 @@ Add to `.vscode/settings.json`:
 
 See `.env.example` for the full list including display limits.
 
-## Tools (97 total)
+## Tools (98 total)
 
 All tools are prefixed with `fairsharing_` and support both `markdown` (default) and `json` output formats via the `output_format` parameter.
 
@@ -196,7 +196,7 @@ All tools are prefixed with `fairsharing_` and support both `markdown` (default)
 | `fairsharing_advanced_filter_records` | Search with all filters including FAIR indicators |
 | `fairsharing_search_by_doi` | Look up a record by DOI or FAIRsharing URL |
 
-### Records (8 tools)
+### Records (9 tools)
 
 | Tool | Description |
 |------|-------------|
@@ -208,6 +208,7 @@ All tools are prefixed with `fairsharing_` and support both `markdown` (default)
 | `fairsharing_get_records_batch` | Bulk fetch 2-60 records by ID list, with maintainer counts and IDs |
 | `fairsharing_find_referencing_records` | Reverse-lookup records that reference a given record |
 | `fairsharing_resolve_identifier` | Resolve a FAIRsharing DOI, URL, or abbreviation to a record ID |
+| `fairsharing_get_users` | Look up 1-50 users by ID (e.g. maintainer IDs): username, ORCID, deactivated flag and the records they maintain. No email or account data |
 
 ### Taxonomy (11 tools)
 
@@ -383,7 +384,7 @@ ranking standards by adoption, policy endorsement, and stability.
 
 ## Output Formats
 
-All 97 tools accept `output_format` parameter:
+All 98 tools accept `output_format` parameter:
 
 - **`"markdown"`** (default) — Human-readable formatted output
 - **`"json"`** — Machine-readable structured data, suitable for programmatic chaining between tools
@@ -397,10 +398,10 @@ server.py -> tools/__init__.py -> tools/*.py -> app.py -> client.py -> FAIRshari
 - **FastMCP** framework; stdio transport by default, streamable HTTP when `MCP_TRANSPORT=streamable-http`
 - **`serve.py`** deployment launcher: chat UI at `/` and MCP at `/mcp` on one port (`DEPLOY_MODE`)
 - **Async GraphQL client** with token bucket rate limiting (5 RPS), LRU response cache (500 entries), connection pooling
-- **97 tools** across 12 domain modules with MCP annotations (`readOnlyHint`, `idempotentHint`, `openWorldHint`)
+- **98 tools** across 12 domain modules with MCP annotations (`readOnlyHint`, `idempotentHint`, `openWorldHint`)
 - **Pydantic Field validation** on all tool parameters (range constraints, patterns, descriptions)
 - **Pure Python** graph algorithms (no networkx) — CPU-bound work offloaded to `asyncio.to_thread()`
-- **27 GraphQL query constants** including `advancedSearch` for server-side FAIR indicator filtering
+- **28 GraphQL query constants** including `advancedSearch` for server-side FAIR indicator filtering
 
 See `CLAUDE.md` for detailed architecture documentation.
 
@@ -412,7 +413,7 @@ pytest` adds it for the run. `FAIRSHARING_API_KEY` must be set to some value (a 
 the client. No test makes a real API call.
 
 ```bash
-# Run all tests (expected: 372 passed)
+# Run all tests (expected: 378 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Run specific tests

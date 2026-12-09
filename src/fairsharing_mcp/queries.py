@@ -421,6 +421,21 @@ query GetPolicyDetail($id: ID!) {
 }
 """
 
+# Public profile fields ONLY. The API's User type also exposes email, graphqlKey (the
+# user's API key), role, firstName/lastName, saved searches and more: never add them here.
+# TestGetUsers.test_query_requests_only_safe_fields enforces this list.
+GET_USER_QUERY = """
+query GetUser($id: Int!) {
+    user(id: $id) {
+        id
+        username
+        orcid
+        deactivated
+        maintainedRecords { id name abbreviation registry type status }
+    }
+}
+"""
+
 GET_DATABASE_QUALITY_QUERY = """
 query GetDatabaseQuality($id: ID!) {
     fairsharingRecord(id: $id) {

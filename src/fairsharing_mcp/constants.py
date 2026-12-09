@@ -284,3 +284,9 @@ MAX_COMPARE_COUNTRIES = 30  # compare_policies_by_country countries
 MAX_POLICIES_PER_COUNTRY = 50  # compare_policies_by_country max_per_country
 MAX_COUNTRY_POLICY_FETCHES = 150  # compare_policies_by_country: countries x max_per_country
 MAX_GRAPH_EXTRA_SEEDS = 50  # analyze_graph_comprehensive additional_seed_ids
+# get_users: one request per user. The largest account measured (the FAIRsharing team
+# account) maintains 108 records, ~21k characters. A single user is listed in full; with
+# several, each user's records are capped at MAX_USER_RECORDS_SHOWN (count stays exact),
+# keeping 50 users well under the output budget.
+MAX_USER_LOOKUP = 50  # get_users user_ids
+MAX_USER_RECORDS_SHOWN = 10  # get_users: records listed per user when several are requested

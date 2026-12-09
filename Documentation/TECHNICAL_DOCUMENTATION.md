@@ -117,7 +117,7 @@ server.py
              ├── formatters.py     (output formatting, scoring)
              ├── helpers.py        (fallback fetchers, mandate extraction)
              ├── graph_utils.py    (ParsedGraph, merge, thread offloading)
-             ├── queries.py        (27 GraphQL query constants)
+             ├── queries.py        (28 GraphQL query constants)
              ├── constants.py      (validation sets, weights, thresholds)
              ├── config.py         (environment-based configuration)
              └── validation.py     (input sanitization)
@@ -343,7 +343,7 @@ Method: POST (JSON body with query + variables)
 
 ### 4.2 Query Constants (`queries.py` — 437 lines)
 
-The server defines 27 GraphQL query constants, grouped by domain:
+The server defines 28 GraphQL query constants, grouped by domain:
 
 #### Record Queries
 
@@ -356,6 +356,7 @@ The server defines 27 GraphQL query constants, grouped by domain:
 | `MULTI_TAG_FILTER_QUERY` | `multiTagFilter` | FAIR indicators, boolean flags, subjects, domains; **returns flat list** (not paginated) |
 | `GET_GRAPH_QUERY` | `fairsharingGraph` | Raw JSON graph data (nodes + edges) |
 | `GET_RECORD_TYPES_QUERY` | `recordTypes` | Record type definitions per registry |
+| `GET_USER_QUERY` | `user` | Public profile only: id, username, orcid, deactivated, maintained records. Never email, graphqlKey, role or names |
 
 #### Taxonomy Queries
 
@@ -409,7 +410,7 @@ The server defines 27 GraphQL query constants, grouped by domain:
 
 ## 5. Tool Modules — Complete Reference
 
-All 97 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
+All 98 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 - Returns `str` (either markdown or JSON)
 - Accepts `output_format: str = "markdown"` parameter
 - Calls `app.get_client()` at invocation time (not import time)
@@ -425,7 +426,7 @@ All 97 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 | 5 | `advanced_filter_records` | query, registry, record_type, status, subjects, domains, taxonomies, user_defined_tags, is_recommended, is_approved, is_maintained, has_publication, is_implemented, uses_persistent_identifier, has_preservation_policy, has_resource_sustainability, data_access, data_curation, data_deposition_condition, citation_to_publications, data_contact_info, data_versioning, recommends_database, recommends_standard, page, per_page, output_format | All `multiTagFilter` parameters exposed |
 | 6 | `search_by_doi` | doi, output_format | DOI lookup with URL normalization (handles doi.org URLs and fairsharing.org URLs) |
 
-### 5.2 Record Tools — `records.py` (1,430 lines, 8 tools)
+### 5.2 Record Tools — `records.py` (1,587 lines, 9 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
@@ -437,58 +438,59 @@ All 97 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 | 12 | `get_records_batch` | record_ids (2–60), output_format | Bulk fetch multiple records by ID, with `maintainer_count` / `maintainer_ids` per record |
 | 13 | `find_referencing_records` | record_id, relationship, registry, output_format | Reverse lookup: who references this record? |
 | 14 | `resolve_identifier` | identifier, output_format | Resolve a FAIRsharing DOI, URL, or abbreviation to a record ID and canonical URL |
+| 15 | `get_users` | user_ids (1–50), output_format | Public profile of FAIRsharing users by ID (username, ORCID, deactivated flag) and the records each maintains. One user: full list; several: 10 records each with exact `maintained_record_count`. Never retrieves email or other account data |
 
 ### 5.3 Taxonomy Tools — `taxonomy.py` (1,004 lines, 11 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 15 | `list_subjects` | page, per_page, bypass_cache, output_format | Paginated subject listing |
-| 16 | `search_subjects` | query, output_format | Subject text search |
-| 17 | `get_subject` | subject_id, output_format | Subject detail with hierarchy (parents, children, ancestors) |
-| 18 | `list_domains` | page, per_page, bypass_cache, output_format | Paginated domain listing |
-| 19 | `search_domains` | query, output_format | Domain text search |
-| 20 | `get_domain` | domain_id, output_format | Domain detail with hierarchy |
-| 21 | `list_taxonomies` | page, per_page, bypass_cache, output_format | Paginated species taxonomy listing |
-| 22 | `search_taxonomies` | query, output_format | Taxonomy text search |
-| 23 | `browse_subject_hierarchy` | output_format | Full hierarchical subject tree |
-| 24 | `analyze_subject_landscape` | subject, include_deprecated, output_format | Resource distribution for a subject across registries |
-| 25 | `analyze_taxonomy_landscape` | taxonomies, output_format | Compare resource coverage across species |
+| 16 | `list_subjects` | page, per_page, bypass_cache, output_format | Paginated subject listing |
+| 17 | `search_subjects` | query, output_format | Subject text search |
+| 18 | `get_subject` | subject_id, output_format | Subject detail with hierarchy (parents, children, ancestors) |
+| 19 | `list_domains` | page, per_page, bypass_cache, output_format | Paginated domain listing |
+| 20 | `search_domains` | query, output_format | Domain text search |
+| 21 | `get_domain` | domain_id, output_format | Domain detail with hierarchy |
+| 22 | `list_taxonomies` | page, per_page, bypass_cache, output_format | Paginated species taxonomy listing |
+| 23 | `search_taxonomies` | query, output_format | Taxonomy text search |
+| 24 | `browse_subject_hierarchy` | output_format | Full hierarchical subject tree |
+| 25 | `analyze_subject_landscape` | subject, include_deprecated, output_format | Resource distribution for a subject across registries |
+| 26 | `analyze_taxonomy_landscape` | taxonomies, output_format | Compare resource coverage across species |
 
 ### 5.4 Organisation Tools — `organisations.py` (791 lines, 6 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 26 | `list_organisations` | page, per_page, bypass_cache, output_format | Paginated organisation listing |
-| 27 | `search_organisations` | query, output_format | Organisation text search |
-| 28 | `get_records_by_organisation` | organisation, registry, page, per_page, output_format | Records linked to an organisation |
-| 29 | `list_countries` | page, per_page, bypass_cache, output_format | Country listing |
-| 30 | `analyze_country_landscape` | country, subject, include_deprecated, output_format | Single country's FAIRsharing profile |
-| 31 | `analyze_regional_distribution` | regions, subject, output_format | Compare resource counts across countries |
+| 27 | `list_organisations` | page, per_page, bypass_cache, output_format | Paginated organisation listing |
+| 28 | `search_organisations` | query, output_format | Organisation text search |
+| 29 | `get_records_by_organisation` | organisation, registry, page, per_page, output_format | Records linked to an organisation |
+| 30 | `list_countries` | page, per_page, bypass_cache, output_format | Country listing |
+| 31 | `analyze_country_landscape` | country, subject, include_deprecated, output_format | Single country's FAIRsharing profile |
+| 32 | `analyze_regional_distribution` | regions, subject, output_format | Compare resource counts across countries |
 
 ### 5.5 Standards Tools — `standards.py` (1,936 lines, 7 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 32 | `find_standards_for_database` | record_id, output_format | Standards used/implemented by a database |
-| 33 | `find_databases_for_standard` | record_id, countries, output_format | Databases implementing a standard |
-| 34 | `analyze_standard_adoption` | record_id, output_format | Adoption breakdown by registry type |
-| 35 | `get_standard_quality_profile` | record_id, output_format | Detailed quality scoring (0–10) with component breakdown |
-| 36 | `compute_maturity_index` | subjects, min_adoption, damping, output_format | Platform-wide Standard Maturity Index with configurable weights |
-| 37 | `find_emerging_standards` | subject, max_age_years, output_format | 3-category classification: emerging, recently-created-unadopted, old-unadopted |
-| 38 | `find_endorsed_but_unadopted` | subjects, output_format | Standards recommended by policies but not implemented by databases |
+| 33 | `find_standards_for_database` | record_id, output_format | Standards used/implemented by a database |
+| 34 | `find_databases_for_standard` | record_id, countries, output_format | Databases implementing a standard |
+| 35 | `analyze_standard_adoption` | record_id, output_format | Adoption breakdown by registry type |
+| 36 | `get_standard_quality_profile` | record_id, output_format | Detailed quality scoring (0–10) with component breakdown |
+| 37 | `compute_maturity_index` | subjects, min_adoption, damping, output_format | Platform-wide Standard Maturity Index with configurable weights |
+| 38 | `find_emerging_standards` | subject, max_age_years, output_format | 3-category classification: emerging, recently-created-unadopted, old-unadopted |
+| 39 | `find_endorsed_but_unadopted` | subjects, output_format | Standards recommended by policies but not implemented by databases |
 | 37–39 | *(3 additional tools)* | | Standard trends and analysis |
 
 ### 5.6 Quality Tools — `quality.py` (1,407 lines, 7 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 39 | `assess_database_indicators` | query, subjects, domains, data_access, data_curation, ..., output_format | Find databases matching specific FAIR indicator criteria |
-| 40 | `get_database_quality_profile` | record_id, output_format | Individual database FAIR indicator scorecard |
-| 41 | `compare_databases_quality` | record_ids (2–90), output_format | Side-by-side FAIR score comparison |
-| 42 | `rank_databases_by_quality` | subjects, domains, countries, max_results, output_format | Ranked databases by FAIR quality score |
-| 43 | `get_unified_quality_score` | record_id, output_format | Any record type → normalized 0–100 score |
-| 44 | `compare_unified_quality` | record_ids (2–100), output_format | Cross-registry quality comparison on unified 0–100 scale |
-| 45 | `get_comprehensive_quality_profile` | record_id, output_format | Domain-specific comprehensive scoring with weighted components |
+| 40 | `assess_database_indicators` | query, subjects, domains, data_access, data_curation, ..., output_format | Find databases matching specific FAIR indicator criteria |
+| 41 | `get_database_quality_profile` | record_id, output_format | Individual database FAIR indicator scorecard |
+| 42 | `compare_databases_quality` | record_ids (2–90), output_format | Side-by-side FAIR score comparison |
+| 43 | `rank_databases_by_quality` | subjects, domains, countries, max_results, output_format | Ranked databases by FAIR quality score |
+| 44 | `get_unified_quality_score` | record_id, output_format | Any record type → normalized 0–100 score |
+| 45 | `compare_unified_quality` | record_ids (2–100), output_format | Cross-registry quality comparison on unified 0–100 scale |
+| 46 | `get_comprehensive_quality_profile` | record_id, output_format | Domain-specific comprehensive scoring with weighted components |
 
 *Private helper:* `_compute_quality_for_record(record_id)` — dispatches to the appropriate registry scorer, normalizes to 0–100. Lives in `quality.py` (not `helpers.py`) to avoid circular import.
 
@@ -496,25 +498,25 @@ All 97 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 46 | `get_policy_details` | record_id, output_format | Full policy with mandate extraction |
-| 47 | `compare_policies_by_country` | countries (2–30), policy_type, subject, max_per_country (1–50; countries × max_per_country ≤ 150), output_format | Cross-country policy comparison with mandate aggregation |
-| 48 | `analyze_policy_mandates` | countries, subject, policy_type, max_policies, output_format | Mandate level distribution across filtered policy set |
-| 49 | `trace_policy_impact` | policy_id, output_format | Transitive impact: policy → standards → databases |
-| 50 | `find_policy_gaps` | policy_ids, output_format | Identify missing mandate coverage areas |
-| 51 | `get_policy_quality_profile` | record_id, output_format | Policy quality scoring (0–10) with component breakdown |
-| 52 | `detect_policy_conflicts` | policy_ids (2–55), output_format | Compare policies across 11 mandate/coverage/timing fields with severity ratings |
+| 47 | `get_policy_details` | record_id, output_format | Full policy with mandate extraction |
+| 48 | `compare_policies_by_country` | countries (2–30), policy_type, subject, max_per_country (1–50; countries × max_per_country ≤ 150), output_format | Cross-country policy comparison with mandate aggregation |
+| 49 | `analyze_policy_mandates` | countries, subject, policy_type, max_policies, output_format | Mandate level distribution across filtered policy set |
+| 50 | `trace_policy_impact` | policy_id, output_format | Transitive impact: policy → standards → databases |
+| 51 | `find_policy_gaps` | policy_ids, output_format | Identify missing mandate coverage areas |
+| 52 | `get_policy_quality_profile` | record_id, output_format | Policy quality scoring (0–10) with component breakdown |
+| 53 | `detect_policy_conflicts` | policy_ids (2–55), output_format | Compare policies across 11 mandate/coverage/timing fields with severity ratings |
 
 ### 5.8 Graph Tools — `graph.py` (1,194 lines, 7 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 53 | `analyze_record_ecosystem` | record_id, output_format | Group relationships by type and registry |
-| 54 | `find_record_connections` | record_id_1, record_id_2, output_format | How two records connect in the knowledge graph |
-| 55 | `find_graph_hubs` | record_id, top_n, output_format | Identify hub nodes by degree centrality |
-| 56 | `get_relationship_types` | output_format | All relationship type labels |
-| 57 | `get_collection_contents` | record_id, output_format | Records contained in a Collection |
-| 58 | `trace_influence_chain` | record_id, max_depth, output_format | BFS relationship traversal tracking chains by depth |
-| 59 | `detect_circular_dependencies` | record_id, output_format | Cycle detection in the relationship graph |
+| 54 | `analyze_record_ecosystem` | record_id, output_format | Group relationships by type and registry |
+| 55 | `find_record_connections` | record_id_1, record_id_2, output_format | How two records connect in the knowledge graph |
+| 56 | `find_graph_hubs` | record_id, top_n, output_format | Identify hub nodes by degree centrality |
+| 57 | `get_relationship_types` | output_format | All relationship type labels |
+| 58 | `get_collection_contents` | record_id, output_format | Records contained in a Collection |
+| 59 | `trace_influence_chain` | record_id, max_depth, output_format | BFS relationship traversal tracking chains by depth |
+| 60 | `detect_circular_dependencies` | record_id, output_format | Cycle detection in the relationship graph |
 
 ### 5.9 Graph Analysis Tools — `graph_analysis.py` (3,039 lines, 13 tools)
 
@@ -522,53 +524,53 @@ All 97 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 
 | # | Tool | Parameters | Algorithm | Summary |
 |---|------|-----------|-----------|---------|
-| 60 | `find_semantic_path` | record_id_1, record_id_2, prefer, output_format | Dijkstra | Shortest weighted path |
-| 61 | `compute_pagerank` | record_id, top_n, damping, iterations, output_format | PageRank | Influence ranking |
-| 62 | `detect_communities` | record_id, max_iterations, min_community_size, seed, output_format | Label Propagation | Cluster detection |
-| 63 | `find_similar_records` | record_id, projection_side, top_n, output_format | Bipartite Projection | Jaccard similarity |
-| 64 | `find_multiple_paths` | record_id_1, record_id_2, k, output_format | Yen's K-Shortest | Alternative paths |
-| 65 | `compute_betweenness_centrality` | record_id, output_format | Brandes' Algorithm | Bridge node detection |
-| 66 | `find_dependency_clusters` | record_id, output_format | Tarjan's SCC | Strongly connected components |
-| 67 | `find_cross_graph_path` | record_id_a, record_id_b, output_format | Merge + Dijkstra | Paths across two neighborhoods |
-| 68 | `analyze_path_criticality` | record_id_1, record_id_2, output_format | Dijkstra + Brandes | Critical node identification |
-| 69 | `analyze_graph_comprehensive` | record_id, additional_seed_ids (≤50), output_format | Combined | PageRank + communities + centrality in one call |
-| 70 | `find_path_across_graphs` | record_ids, output_format | Multi-merge + Dijkstra | Paths across N neighborhoods |
-| 71 | `explore_expanded_graph` | record_id, depth (1–3), max_seeds, output_format | Multi-hop BFS + merge | Progressive graph expansion |
-| 72 | `build_topic_graph` | subject, registry, max_seeds, output_format | Search + merge + analyze | Topic-level aggregate graph |
+| 61 | `find_semantic_path` | record_id_1, record_id_2, prefer, output_format | Dijkstra | Shortest weighted path |
+| 62 | `compute_pagerank` | record_id, top_n, damping, iterations, output_format | PageRank | Influence ranking |
+| 63 | `detect_communities` | record_id, max_iterations, min_community_size, seed, output_format | Label Propagation | Cluster detection |
+| 64 | `find_similar_records` | record_id, projection_side, top_n, output_format | Bipartite Projection | Jaccard similarity |
+| 65 | `find_multiple_paths` | record_id_1, record_id_2, k, output_format | Yen's K-Shortest | Alternative paths |
+| 66 | `compute_betweenness_centrality` | record_id, output_format | Brandes' Algorithm | Bridge node detection |
+| 67 | `find_dependency_clusters` | record_id, output_format | Tarjan's SCC | Strongly connected components |
+| 68 | `find_cross_graph_path` | record_id_a, record_id_b, output_format | Merge + Dijkstra | Paths across two neighborhoods |
+| 69 | `analyze_path_criticality` | record_id_1, record_id_2, output_format | Dijkstra + Brandes | Critical node identification |
+| 70 | `analyze_graph_comprehensive` | record_id, additional_seed_ids (≤50), output_format | Combined | PageRank + communities + centrality in one call |
+| 71 | `find_path_across_graphs` | record_ids, output_format | Multi-merge + Dijkstra | Paths across N neighborhoods |
+| 72 | `explore_expanded_graph` | record_id, depth (1–3), max_seeds, output_format | Multi-hop BFS + merge | Progressive graph expansion |
+| 73 | `build_topic_graph` | subject, registry, max_seeds, output_format | Search + merge + analyze | Topic-level aggregate graph |
 
 ### 5.10 Comparison Tools — `comparison.py` (2,062 lines, 9 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 73 | `compare_records` | record_id_1, record_id_2, output_format | Side-by-side: shared/unique subjects, domains, taxonomies, orgs |
-| 74 | `compare_multiple_records` | record_ids (2–35), output_format | Multi-record comparison matrix |
-| 75 | `compare_subject_landscapes` | subjects (2–75), include_deprecated, output_format | Registry distribution comparison across subjects |
-| 76 | `analyze_deprecation_impact` | record_id, output_format | Downstream impact of deprecation |
-| 77 | `check_policy_database_compliance` | policy_id, database_ids, output_format | Standards compliance per database |
-| 78 | `compare_collections` | collection_ids, output_format | Collection content overlap (Jaccard similarity) |
-| 79 | `find_compliant_standards` | policy_ids (2–75), database_ids (≤75), output_format | Multi-policy multi-database standards intersection |
-| 80 | `assess_dmp_compliance` | policy_id, database_ids (1–75), output_format | Full DMP compliance workflow with gap analysis and recommendations |
-| 81 | `analyze_transitive_impact` | record_id, max_depth (1–5), output_format | Multi-hop BFS impact analysis (capped at 100 API calls) |
+| 74 | `compare_records` | record_id_1, record_id_2, output_format | Side-by-side: shared/unique subjects, domains, taxonomies, orgs |
+| 75 | `compare_multiple_records` | record_ids (2–35), output_format | Multi-record comparison matrix |
+| 76 | `compare_subject_landscapes` | subjects (2–75), include_deprecated, output_format | Registry distribution comparison across subjects |
+| 77 | `analyze_deprecation_impact` | record_id, output_format | Downstream impact of deprecation |
+| 78 | `check_policy_database_compliance` | policy_id, database_ids, output_format | Standards compliance per database |
+| 79 | `compare_collections` | collection_ids, output_format | Collection content overlap (Jaccard similarity) |
+| 80 | `find_compliant_standards` | policy_ids (2–75), database_ids (≤75), output_format | Multi-policy multi-database standards intersection |
+| 81 | `assess_dmp_compliance` | policy_id, database_ids (1–75), output_format | Full DMP compliance workflow with gap analysis and recommendations |
+| 82 | `analyze_transitive_impact` | record_id, max_depth (1–5), output_format | Multi-hop BFS impact analysis (capped at 100 API calls) |
 | 83–85 | *(3 additional tools)* | | Cross-record analysis |
 
 ### 5.11 Discovery Tools — `discovery.py` (2,374 lines, 14 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 82 | `recommend_tools` | query, max_suggestions, output_format | Token-based tool recommendation with synonym expansion |
-| 83 | `suggest_workflow` | intent, output_format | Multi-step workflow template matching (7 templates) |
-| 84 | `find_orphan_records` | registry, orphan_type, subjects, countries, min_year, max_year, max_results, output_format | Find unconnected records |
-| 85 | `search_publications` | query, output_format | Publication search |
-| 86 | `get_registries` | output_format | Registry types and descriptions |
-| 87 | `aggregate_by_field` | field, status, max_values, output_format | Record counts by dimension (registry, subject, domain, country) |
-| 88 | `list_licences` | page, per_page, output_format | Available licences |
-| 89 | `get_statistics` | detailed, output_format | Platform-level statistics |
-| 90 | `suggest_related_resources` | record_id, output_format | Find similar records by shared metadata |
-| 91 | `find_databases_by_standard` | standard_id, standard_name, max_results, output_format | Reverse lookup: databases implementing a standard |
-| 92 | `suggest_graph_starting_points` | query, registry, subjects, max_candidates, output_format | Rank records by graph richness for analysis |
-| 93 | `find_deprecated_resources` | query, registry, output_format | 3-tier progressive fallback for deprecated records |
-| 94 | `check_api_health` | output_format | API key + connectivity + response time verification |
-| 95 | `explain_fairsharing` | topic, output_format | Static reference docs (6 topics, no API call) |
+| 83 | `recommend_tools` | query, max_suggestions, output_format | Token-based tool recommendation with synonym expansion |
+| 84 | `suggest_workflow` | intent, output_format | Multi-step workflow template matching (7 templates) |
+| 85 | `find_orphan_records` | registry, orphan_type, subjects, countries, min_year, max_year, max_results, output_format | Find unconnected records |
+| 86 | `search_publications` | query, output_format | Publication search |
+| 87 | `get_registries` | output_format | Registry types and descriptions |
+| 88 | `aggregate_by_field` | field, status, max_values, output_format | Record counts by dimension (registry, subject, domain, country) |
+| 89 | `list_licences` | page, per_page, output_format | Available licences |
+| 90 | `get_statistics` | detailed, output_format | Platform-level statistics |
+| 91 | `suggest_related_resources` | record_id, output_format | Find similar records by shared metadata |
+| 92 | `find_databases_by_standard` | standard_id, standard_name, max_results, output_format | Reverse lookup: databases implementing a standard |
+| 93 | `suggest_graph_starting_points` | query, registry, subjects, max_candidates, output_format | Rank records by graph richness for analysis |
+| 94 | `find_deprecated_resources` | query, registry, output_format | 3-tier progressive fallback for deprecated records |
+| 95 | `check_api_health` | output_format | API key + connectivity + response time verification |
+| 96 | `explain_fairsharing` | topic, output_format | Static reference docs (6 topics, no API call) |
 
 **Static data structures in discovery.py:**
 - `TOOL_CATALOG`: ~100 entries of `(tool_name, description)` for keyword matching
@@ -579,8 +581,8 @@ All 97 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 96 | `audit_metadata_completeness` | record_id, output_format | Single-record metadata audit scorecard |
-| 97 | `batch_audit_metadata` | query, registry, limit (2–100), min_year, max_year, output_format | Bulk metadata audit with failure tracking |
+| 97 | `audit_metadata_completeness` | record_id, output_format | Single-record metadata audit scorecard |
+| 98 | `batch_audit_metadata` | query, registry, limit (2–100), min_year, max_year, output_format | Bulk metadata audit with failure tracking |
 
 *Private helper:* `_audit_record_completeness(record)` — registry-specific completeness checklists.
 
@@ -751,7 +753,7 @@ Tier 3: Unified Scoring (cross-registry)
 
 ## 8. Output Format System
 
-All 97 tools support dual output via the `output_format` parameter:
+All 98 tools support dual output via the `output_format` parameter:
 
 ### 8.1 Markdown Output (default)
 
@@ -841,7 +843,7 @@ async def some_tool(record_id: int, output_format: str = "markdown") -> str:
 | Test file | `tests/test_server.py` |
 | Shared fixtures | `tests/conftest.py` |
 | Test class | `TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase)` |
-| Total tests | 372 |
+| Total tests | 378 |
 | Test runner | pytest (not a declared dependency — see 10.6) |
 | CI | GitHub CodeQL default setup only; the test suite is **not** run in CI |
 
@@ -935,7 +937,7 @@ calls `load_dotenv()`); in a fresh clone or CI use `FAIRSHARING_API_KEY=dummy`. 
 makes a real network call.
 
 ```bash
-# Full suite (expected: 372 passed)
+# Full suite (expected: 378 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Single test
@@ -1186,7 +1188,7 @@ fairsharing-mcp/
 │       ├── client.py                 # GraphQL client with rate limiting, cache, retry (407 lines)
 │       ├── config.py                 # Environment-based configuration (100 lines)
 │       ├── validation.py             # Input validation utilities (68 lines)
-│       ├── queries.py                # 27 GraphQL query constants (437 lines)
+│       ├── queries.py                # 28 GraphQL query constants (452 lines)
 │       ├── constants.py              # Weights, thresholds, validation sets (286 lines)
 │       ├── formatters.py             # Output formatting + scoring (1,255 lines)
 │       ├── helpers.py                # Fallback fetchers, mandate extraction (256 lines)
@@ -1207,7 +1209,7 @@ fairsharing-mcp/
 │           └── curator.py            # 2 tools — Metadata auditing (367 lines)
 ├── tests/
 │   ├── conftest.py                   # Shared fixtures
-│   └── test_server.py               # 372 tests
+│   └── test_server.py               # 378 tests
 ├── clients/                          # Optional chat UI + client library
 │   ├── app.py                        # Streamlit chat interface
 │   ├── base.py                       # AbstractProvider
@@ -1269,4 +1271,4 @@ All scoring weights are **heuristic, not empirically calibrated**. Output includ
 
 ---
 
-*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 97 tools, 372 tests, 27 GraphQL query constants.*
+*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 98 tools, 378 tests, 28 GraphQL query constants.*

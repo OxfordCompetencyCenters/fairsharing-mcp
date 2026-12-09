@@ -12,7 +12,7 @@ FAIRsharing is a curated registry of three types of resources: data standards (f
 
 This server is a FastMCP STDIO server. MCP stands for Model Context Protocol — a protocol that lets LLM clients (Claude Desktop, VS Code Copilot, the included Streamlit app) call structured tools and receive string responses. The transport is stdio: the LLM client launches this process as a subprocess and speaks JSON-RPC over stdin/stdout. That last point has a sharp consequence explained in Section 2.
 
-The server exposes 97 tools. Every tool is an async Python function decorated with `@app.mcp.tool()`. The decoration happens at import time — when Python imports `fairsharing_mcp.tools`, all 97 decorators run and register the tools with FastMCP. After that, `server.py` calls `mcp.run()` and the server waits for requests. The entry point is deliberately thin:
+The server exposes 98 tools. Every tool is an async Python function decorated with `@app.mcp.tool()`. The decoration happens at import time — when Python imports `fairsharing_mcp.tools`, all 97 decorators run and register the tools with FastMCP. After that, `server.py` calls `mcp.run()` and the server waits for requests. The entry point is deliberately thin:
 
 ```python
 # server.py — the entire file
@@ -387,17 +387,17 @@ If you add a new tool that uses `advancedSearch` with a fallback, use `timeout=9
 
 ## 6. Testing: Patterns and Anti-Patterns
 
-The test suite has 372 tests, all in one file (`tests/test_server.py`), all using the same mock structure. Once you understand that structure, you can write a correct test in a few minutes without reading the full file.
+The test suite has 378 tests, all in one file (`tests/test_server.py`), all using the same mock structure. Once you understand that structure, you can write a correct test in a few minutes without reading the full file.
 
 **Running it:** pytest is not a declared dependency, so use
-`uv run --with pytest python -m pytest tests/test_server.py` (expected: 372 passed).
+`uv run --with pytest python -m pytest tests/test_server.py` (expected: 378 passed).
 `FAIRSHARING_API_KEY` must be set to *some* value — four tests call `app.get_client()`
 without patching it. A local `.env` covers this; elsewhere use `FAIRSHARING_API_KEY=dummy`.
 See TECHNICAL_DOCUMENTATION.md §10.6 for details.
 
 ### 6.1 The Single Mock Target
 
-Every tool calls `app.get_client()` at runtime. By patching `fairsharing_mcp.app.get_client`, you intercept all tool calls through a single point. This works for all 97 tools without any per-module patching.
+Every tool calls `app.get_client()` at runtime. By patching `fairsharing_mcp.app.get_client`, you intercept all tool calls through a single point. This works for all 98 tools without any per-module patching.
 
 ```python
 import unittest
@@ -744,7 +744,7 @@ This section is a fast-scan reference for developers who know what they want to 
 
 **`client.py`** is where all API communication happens. It contains the `_TokenBucket` rate limiter, the LRU response cache, the retry logic, the persistent `httpx.AsyncClient`, and the opportunistic date index. You would modify this file to change request behaviour — timeout defaults, retry strategy, caching policy, rate limiting parameters.
 
-**`queries.py`** is a collection of 27 GraphQL query string constants. You add a new constant here when you need a query shape that doesn't exist yet. The file contains no logic — just strings.
+**`queries.py`** is a collection of 28 GraphQL query string constants. You add a new constant here when you need a query shape that doesn't exist yet. The file contains no logic — just strings.
 
 **`constants.py`** holds the validation sets (valid registry names, record types), scoring weights, FAIR indicator field lists, edge color-to-relationship mappings, and grade thresholds. If you find yourself hardcoding a list of valid values in a tool function, move it here.
 
@@ -764,7 +764,7 @@ This section is a fast-scan reference for developers who know what they want to 
 
 ## Where to Go From Here
 
-The 372 tests in `tests/test_server.py` are the most comprehensive collection of worked examples for every tool in the codebase. If you are unsure how a specific tool is supposed to behave, reading its test is faster than reading its implementation.
+The 378 tests in `tests/test_server.py` are the most comprehensive collection of worked examples for every tool in the codebase. If you are unsure how a specific tool is supposed to behave, reading its test is faster than reading its implementation.
 
 `CLAUDE.md` in the project root has the command-line quick reference: how to run tests, run the linter, and start the server.
 

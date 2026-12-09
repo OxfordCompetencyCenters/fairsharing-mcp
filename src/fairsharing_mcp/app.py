@@ -188,7 +188,9 @@ Rules:
   cross-references, contacts and licence relation types. Categories it lists as
   "Not recorded" (or [] in JSON) are empty for that record, not inaccessible.
   For maintainers of many records, use `fairsharing_get_records_batch` (up to 60
-  IDs per call; call repeatedly for more).
+  IDs per call; call repeatedly for more). To find out who a maintainer is (username,
+  ORCID, deactivated account) and what else they maintain, pass their user IDs to
+  `fairsharing_get_users`. It never returns email addresses.
 • For DMP compliance questions, use `fairsharing_assess_dmp_compliance`.
 • For comparing multiple records, use `fairsharing_compare_records` or
   `fairsharing_compare_unified_quality`.
