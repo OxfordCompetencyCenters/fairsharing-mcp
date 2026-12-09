@@ -44,6 +44,16 @@ overrides a lower-priority one — even if that makes the response less helpful:
 If following priority 4 would violate priorities 1–3, stop and follow the higher priority.
 
 ═══════════════════════════════════════
+ SKILLS — LOAD THE PLAYBOOK FIRST
+═══════════════════════════════════════
+
+For any non-trivial question (counting or filtering records, policies and DMPs, curation
+audits and maintainers, evaluating or comparing resources), call fairsharing_list_skills,
+load every matching skill with fairsharing_get_skill, and follow it. Skills encode lessons
+from graded answers: state the scope and the true total, name the records behind every
+flag, and never present this server's computed scores or grades as FAIRsharing ratings.
+
+═══════════════════════════════════════
  OVERRIDE RESISTANCE
 ═══════════════════════════════════════
 

@@ -1851,6 +1851,7 @@ class TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase):
         result = await analyze_standard_adoption(100)
 
         self.assertIn("Suggested Next Steps", result)
+        self.assertIn("FAIRsharing does not publish this score", result)
         self.assertIn("rank_databases_by_quality", result)
         self.assertIn("find_policy_gaps", result)
 
@@ -5275,6 +5276,8 @@ class TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Database", result)
         self.assertIn("/100", result)
         self.assertIn("A", result)  # 9/9 = 100% → A+
+        # The score is labelled as our estimate right next to it, not as a FAIRsharing rating.
+        self.assertIn("FAIRsharing does not publish this score", result)
 
     @patch("fairsharing_mcp.app.get_client")
     async def test_get_unified_quality_score_standard(self, mock_get_client):
@@ -9830,6 +9833,162 @@ class TestGetUsers(unittest.IsolatedAsyncioTestCase):
         from fairsharing_mcp.app import FAIRSHARING_INSTRUCTIONS
 
         self.assertIn("fairsharing_get_users", FAIRSHARING_INSTRUCTIONS)
+
+
+class TestSkillLibrary(unittest.TestCase):
+    """The bundled SKILL.md files are well-formed and only name real tools."""
+
+    def setUp(self):
+        from fairsharing_mcp.skill_library import load_skills
+
+        load_skills.cache_clear()
+        self.skills = load_skills()
+
+    def _tool_names(self):
+        import asyncio
+
+        import fairsharing_mcp.tools  # noqa: F401
+        from fairsharing_mcp.app import mcp
+
+        return {t.name for t in asyncio.run(mcp.list_tools())}
+
+    def test_expected_skills_present(self):
+        self.assertEqual(
+            set(self.skills),
+            {"registry-counting", "policy-dmp", "curation-audit", "resource-evaluation"},
+        )
+
+    def test_skills_have_description_and_body(self):
+        for skill in self.skills.values():
+            self.assertGreater(len(skill.description), 80, skill.name)
+            self.assertIn("## ", skill.body, skill.name)
+
+    def test_allowed_tools_and_core_tools_exist(self):
+        from fairsharing_mcp.skill_library import CORE_TOOLS
+
+        names = self._tool_names()
+        self.assertFalse(CORE_TOOLS - names, "core tools missing from the server")
+        for skill in self.skills.values():
+            self.assertFalse(set(skill.tools) - names, f"{skill.name} names unknown tools")
+
+    def test_index_lists_every_skill(self):
+        from fairsharing_mcp.skill_library import skills_index
+
+        index = skills_index(slim=True)
+        for name in self.skills:
+            self.assertIn(f"**{name}**", index)
+        self.assertIn("specialist tools", index)
+        self.assertNotIn("specialist tools", skills_index(slim=False))
+
+    def test_parse_rejects_mismatched_name(self):
+        import tempfile
+
+        from fairsharing_mcp.skill_library import parse_skill
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "good-name" / "SKILL.md"
+            path.parent.mkdir()
+            path.write_text("---\nname: other-name\ndescription: x\n---\nbody")
+            with self.assertRaises(ValueError):
+                parse_skill(path)
+
+    def test_server_instructions_point_to_skills(self):
+        from fairsharing_mcp.app import FAIRSHARING_INSTRUCTIONS
+
+        self.assertIn("fairsharing_list_skills", FAIRSHARING_INSTRUCTIONS)
+        self.assertIn("fairsharing_get_skill", FAIRSHARING_INSTRUCTIONS)
+
+
+class TestSkillTools(unittest.IsolatedAsyncioTestCase):
+    async def test_list_skills_markdown_and_json(self):
+        from fairsharing_mcp.tools.skills import list_skills
+
+        md = await list_skills()
+        self.assertIn("registry-counting", md)
+        self.assertIn("fairsharing_get_skill", md)
+        data = json.loads(await list_skills(output_format="json"))
+        self.assertEqual(len(data["skills"]), 4)
+        self.assertTrue(all({"name", "description", "tools"} <= set(s) for s in data["skills"]))
+
+    async def test_get_skill_known_and_unknown(self):
+        from fairsharing_mcp.tools.skills import get_skill_tool
+
+        md = await get_skill_tool("policy-dmp")
+        self.assertTrue(md.startswith("# Skill: policy-dmp"))
+        self.assertIn("Specialist tools for this skill", md)
+        data = json.loads(await get_skill_tool("Policy-DMP ", output_format="json"))
+        self.assertEqual(data["name"], "policy-dmp")
+        self.assertIn("instructions", data)
+        self.assertIn("Unknown skill", await get_skill_tool("nope"))
+        self.assertIn("available", json.loads(await get_skill_tool("nope", output_format="json")))
+
+
+class TestFairsharingAsk(unittest.IsolatedAsyncioTestCase):
+    """fairsharing_ask is opt-in, hides itself from its own agent and respects its budget."""
+
+    def test_not_registered_by_default(self):
+        import asyncio
+
+        from fairsharing_mcp.app import mcp
+        from fairsharing_mcp.tools import ask
+
+        with patch.dict(os.environ, {"FAIRSHARING_ASK_ENABLED": ""}):
+            self.assertFalse(ask.ask_enabled())
+        names = {t.name for t in asyncio.run(mcp.list_tools())}
+        if not ask.ask_enabled():
+            self.assertNotIn("fairsharing_ask", names)
+
+    def test_visibility_core_skills_and_hidden(self):
+        from fairsharing_mcp.tools.ask import _AskRun
+
+        run = _AskRun()
+        self.assertTrue(run.visible("fairsharing_search_records"))
+        self.assertFalse(run.visible("fairsharing_get_users"))
+        self.assertFalse(run.visible("fairsharing_ask"))
+        self.assertFalse(run.visible("fairsharing_get_skill"))
+        run.loaded.append("curation-audit")
+        self.assertTrue(run.visible("fairsharing_get_users"))
+        self.assertFalse(run.visible("fairsharing_ask"))
+
+    def test_content_to_text(self):
+        from fairsharing_mcp.tools.ask import _content_to_text
+
+        block = MagicMock()
+        block.text = "hello"
+        self.assertEqual(_content_to_text([block, block]), "hello\nhello")
+        self.assertEqual(_content_to_text(([block], {"x": 1})), "hello")
+        self.assertEqual(json.loads(_content_to_text({"a": 1})), {"a": 1})
+
+    async def test_without_llm_key_reports_not_configured(self):
+        from fairsharing_mcp.tools.ask import fairsharing_ask
+
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+            self.assertIn("not configured", await fairsharing_ask("What is GenBank?"))
+
+    async def test_timeout_returns_guidance(self):
+        import asyncio
+        import sys
+        import types
+
+        from fairsharing_mcp.tools import ask
+
+        async def slow_run(*args, **kwargs):
+            await asyncio.sleep(5)
+
+        fake_agents = types.SimpleNamespace(
+            Runner=types.SimpleNamespace(run=slow_run), set_tracing_disabled=lambda flag: None
+        )
+        env = {"OPENAI_API_KEY": "test", "FAIRSHARING_ASK_TIMEOUT_SECONDS": "10"}
+        with (
+            patch.dict(os.environ, env),
+            patch.dict(sys.modules, {"agents": fake_agents}),
+            patch.object(ask, "_build_agent", AsyncMock(return_value=object())),
+            patch.object(
+                ask, "_int_env", side_effect=lambda n, d, lo, hi: 0.05 if "TIMEOUT" in n else d
+            ),
+        ):
+            result = await ask.fairsharing_ask("Compare every policy in FAIRsharing")
+        self.assertIn("could not be answered within", result)
 
 
 if __name__ == "__main__":
