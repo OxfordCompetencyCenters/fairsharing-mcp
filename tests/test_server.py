@@ -16,6 +16,7 @@ from fairsharing_mcp.constants import (
 )
 from fairsharing_mcp.formatters import (
     build_fairsharing_url,
+    extract_record_details,
     format_record_detail,
     format_record_summary,
     truncation_notice,
@@ -5059,7 +5060,9 @@ class TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase):
                 "updatedAt": "2024-06-01",
                 "subjects": [{"label": "Genomics"}],
                 "domains": [{"label": "Data model"}],
-                "taxonomies": [{"name": "Homo sapiens"}],
+                # The API returns taxonomy `label`; this fixture used `name`, which
+                # hid a bug that made JSON taxonomies always [].
+                "taxonomies": [{"label": "Homo sapiens"}],
                 "countries": [{"name": "United Kingdom"}],
                 "licenceLinks": [],
                 "publications": [],
@@ -5075,6 +5078,7 @@ class TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["name"], "Test Record")
         self.assertEqual(data["subjects"], ["Genomics"])
         self.assertEqual(data["countries"], ["United Kingdom"])
+        self.assertEqual(data["taxonomies"], ["Homo sapiens"])
 
     @patch("fairsharing_mcp.app.get_client")
     async def test_get_database_quality_profile_json_output(self, mock_get_client):
@@ -8889,6 +8893,271 @@ class TestDependencySecurityFloors(unittest.TestCase):
             any(d.startswith("httpx") and "<1" in d for d in self.declared),
             "httpx must keep an upper bound below 1.0.0",
         )
+
+
+def _details_record(**overrides):
+    """A record shaped like the live API's answer for FAIRsharing.2abjs5 (ID 2521)."""
+    rec = {
+        "id": "2521",
+        "name": "FAIRsharing",
+        "abbreviation": None,
+        "registry": "Database",
+        "type": "repository",
+        "status": "ready",
+        "doi": "10.25504/FAIRsharing.2abjs5",
+        "homepage": "https://fairsharing.org",
+        "description": "A registry.",
+        "isApproved": True,
+        "isMaintained": True,
+        "isRecommended": False,
+        "subjects": [],
+        "domains": [],
+        "taxonomies": [{"id": "1", "label": "All"}],
+        "countries": [],
+        "organisations": [
+            {"id": "7", "name": "Oxford e-Research Centre", "homepage": "https://oerc.ox.ac.uk"}
+        ],
+        "organisationLinks": [
+            {
+                "relation": "maintains",
+                "isLead": True,
+                "organisation": {
+                    "id": "7",
+                    "name": "Oxford e-Research Centre",
+                    "rorLink": "https://ror.org/0000test",
+                },
+                "grant": {"id": "3", "name": "Wellcome 12345"},
+            }
+        ],
+        "maintainers": [{"id": "11", "username": "alice"}, {"id": "12", "username": "bob"}],
+        "publications": [],
+        "licenceLinks": [
+            {
+                "licence": {"id": "1", "name": "CC BY-SA 4.0", "url": "https://cc.org"},
+                "relation": "applies_to_content",
+            }
+        ],
+        "userDefinedTags": [],
+        "objectTypes": [{"label": "dataset"}],
+        "recordAssociations": [],
+        "reverseRecordAssociations": [],
+        "metadata": {
+            "support_links": [
+                {"url": "https://github.com/x", "name": "GitHub", "type": "Github"},
+                {"url": "https://docs.x", "type": "Help documentation"},
+            ],
+            "data_processes_and_conditions": [
+                {
+                    "url": "https://api.x/graphql",
+                    "name": "GraphQL API",
+                    "type": "read",
+                    "access_method": "REST",
+                    "documentation_url": "https://api.x/docs",
+                }
+            ],
+            "associated_tools": [],
+            "certifications_and_community_badges": [
+                {
+                    "url": "https://elixir.x/rirs",
+                    "name": "ELIXIR Recommended Interoperability Resource",
+                }
+            ],
+            "cross_references": [
+                {"url": "https://re3data.x/r3d1", "name": "re3data:r3d1", "portal": "re3data"}
+            ],
+            "contacts": [
+                {
+                    "contact_name": "FAIRsharing Team",
+                    "contact_email": "contact@example.org",
+                    "contact_orcid": "0000-0000-0000-0001",
+                }
+            ],
+        },
+    }
+    rec.update(overrides)
+    return rec
+
+
+class TestRecordDetailsExposure(unittest.IsolatedAsyncioTestCase):
+    """Upstream FAIRsharing issues #2/#3: get_record fetched `metadata` but never output
+    it, never queried organisationLinks/maintainers, and its JSON dropped fields the
+    markdown showed, so FRED reported retrievable data as inaccessible."""
+
+    def _client(self, mock_get_client, record):
+        mock_client = AsyncMock()
+        mock_get_client.return_value = mock_client
+        mock_client.query.return_value = {"fairsharingRecord": record}
+        return mock_client
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_markdown_shows_every_category(self, mock_get_client):
+        self._client(mock_get_client, _details_record())
+        out = await get_record(2521)
+        for expected in [
+            "## Maintainers",
+            "User ID 11 (alice)",
+            "## Support Links",
+            "**Github:** [GitHub](https://github.com/x)",
+            "https://docs.x",
+            "## Data Access & Processes",
+            "[GraphQL API](https://api.x/graphql) (REST, read)",
+            "[documentation](https://api.x/docs)",
+            "## Certifications & Community Badges",
+            "ELIXIR Recommended Interoperability Resource",
+            "## Cross-References",
+            "**re3data:** [re3data:r3d1]",
+            "## Contacts",
+            "FAIRsharing Team — contact@example.org — ORCID 0000-0000-0000-0001",
+            "— **maintains** (lead) — ROR: https://ror.org/0000test — grant: Wellcome 12345",
+            "(https://oerc.ox.ac.uk)",
+            "CC BY-SA 4.0 (applies_to_content)",
+        ]:
+            self.assertIn(expected, out)
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_markdown_lists_empty_categories(self, mock_get_client):
+        self._client(mock_get_client, _details_record())
+        out = await get_record(2521)
+        self.assertIn("_Not recorded for this record: associated tools, user-defined tags._", out)
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_json_has_every_category(self, mock_get_client):
+        self._client(mock_get_client, _details_record())
+        data = json.loads(await get_record(2521, output_format="json"))
+        self.assertEqual(data["maintainer_count"], 2)
+        self.assertEqual(data["maintainer_ids"], ["11", "12"])
+        self.assertEqual(data["maintainers"][0], {"id": "11", "username": "alice"})
+        org = data["organisations"][0]
+        self.assertEqual(org["relation"], "maintains")
+        self.assertTrue(org["is_lead"])
+        self.assertEqual(org["ror"], "https://ror.org/0000test")
+        self.assertEqual(org["grant"], "Wellcome 12345")
+        self.assertEqual(data["support_links"][0]["type"], "Github")
+        self.assertEqual(data["access_points"][0]["access_method"], "REST")
+        self.assertEqual(len(data["certifications_and_badges"]), 1)
+        self.assertEqual(data["cross_references"][0]["portal"], "re3data")
+        self.assertEqual(data["contacts"][0]["orcid"], "0000-0000-0000-0001")
+        self.assertEqual(data["licence_links"][0]["relation"], "applies_to_content")
+        self.assertEqual(data["taxonomies"], ["All"])
+        self.assertEqual(data["object_types"], ["dataset"])
+        self.assertTrue(data["is_approved"])
+        # Empty categories are present as [], never omitted.
+        self.assertEqual(data["user_defined_tags"], [])
+        self.assertEqual(data["associated_tools"], [])
+        self.assertIsNone(data["deprecation"])
+        # Pre-existing association keys survive (the PR #2 merge had dropped them).
+        self.assertIn("record_associations", data)
+        self.assertIn("association_counts", data)
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_empty_record_yields_empty_lists(self, mock_get_client):
+        bare = _details_record(organisationLinks=[], organisations=[], maintainers=[], metadata={})
+        self._client(mock_get_client, bare)
+        data = json.loads(await get_record(2521, output_format="json"))
+        for key in [
+            "organisations",
+            "maintainers",
+            "support_links",
+            "access_points",
+            "associated_tools",
+            "certifications_and_badges",
+            "cross_references",
+            "contacts",
+            "user_defined_tags",
+        ]:
+            self.assertEqual(data[key], [], key)
+        self.assertEqual(data["maintainer_count"], 0)
+        self.assertEqual(data["maintainer_ids"], [])
+
+    def test_maintainers_not_fetched_is_null_not_zero(self):
+        rec = _details_record()
+        del rec["maintainers"]
+        details = extract_record_details(rec)
+        self.assertIsNone(details["maintainer_count"])
+        out = format_record_detail(rec)
+        self.assertNotIn("## Maintainers", out)
+        self.assertNotIn("maintainers", out.split("_Not recorded")[-1])
+
+    def test_no_maintainers_says_so(self):
+        out = format_record_detail(_details_record(maintainers=[]))
+        self.assertIn("No maintainers are assigned to this record.", out)
+
+    def test_organisations_fallback_without_links(self):
+        rec = _details_record()
+        del rec["organisationLinks"]
+        org = extract_record_details(rec)["organisation_links"][0]
+        self.assertEqual(org["name"], "Oxford e-Research Centre")
+        self.assertIsNone(org["relation"])
+
+    def test_metadata_as_json_string(self):
+        rec = _details_record()
+        rec["metadata"] = json.dumps(rec["metadata"])
+        self.assertEqual(len(extract_record_details(rec)["support_links"]), 2)
+
+    def test_malformed_metadata_is_tolerated(self):
+        rec = _details_record(metadata={"support_links": [None, "x", {"url": "u"}]})
+        self.assertEqual(
+            extract_record_details(rec)["support_links"], [{"type": None, "name": None, "url": "u"}]
+        )
+        self.assertEqual(extract_record_details(_details_record(metadata="{bad"))["contacts"], [])
+
+    def test_deprecation_rendered(self):
+        rec = _details_record(
+            metadata={"deprecation_date": "2020-01-01", "deprecation_reason": "Merged"}
+        )
+        self.assertIn("- **Reason:** Merged", format_record_detail(rec))
+        self.assertEqual(
+            extract_record_details(rec)["deprecation"], {"date": "2020-01-01", "reason": "Merged"}
+        )
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_no_maintainer_email_in_output(self, mock_get_client):
+        rec = _details_record(
+            maintainers=[{"id": "11", "username": "alice", "email": "alice@private.example"}]
+        )
+        self._client(mock_get_client, rec)
+        self.assertNotIn("alice@private.example", await get_record(2521))
+        self.assertNotIn("alice@private.example", await get_record(2521, output_format="json"))
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_batch_returns_maintainer_ids(self, mock_get_client):
+        mock_client = AsyncMock()
+        mock_get_client.return_value = mock_client
+        mock_client.query.side_effect = [
+            {"fairsharingRecord": _details_record()},
+            {"fairsharingRecord": _details_record(id="100", maintainers=[])},
+        ]
+        data = json.loads(await get_records_batch([2521, 100], output_format="json"))
+        self.assertEqual(data["records"][0]["maintainer_ids"], ["11", "12"])
+        self.assertEqual(data["records"][1]["maintainer_count"], 0)
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_batch_markdown_shows_maintainers(self, mock_get_client):
+        mock_client = AsyncMock()
+        mock_get_client.return_value = mock_client
+        mock_client.query.side_effect = [
+            {"fairsharingRecord": _details_record()},
+            {"fairsharingRecord": _details_record(id="100", maintainers=[])},
+        ]
+        out = await get_records_batch([2521, 100])
+        self.assertIn("**Maintainers:** 2 (user IDs: 11, 12)", out)
+        self.assertIn("**Maintainers:** 0", out)
+
+    def test_search_summary_has_no_maintainer_line(self):
+        rec = _details_record()
+        del rec["maintainers"]
+        self.assertNotIn("Maintainers", format_record_summary(rec))
+
+    def test_query_requests_safe_maintainer_fields_only(self):
+        from fairsharing_mcp.queries import GET_RECORD_QUERY, SEARCH_RECORDS_QUERY
+
+        self.assertIn("maintainers { id username }", GET_RECORD_QUERY)
+        self.assertIn("organisationLinks", GET_RECORD_QUERY)
+        selected = "\n".join(
+            line for line in GET_RECORD_QUERY.splitlines() if not line.strip().startswith("#")
+        )
+        self.assertNotIn("email", selected)
+        self.assertNotIn("maintainers", SEARCH_RECORDS_QUERY)
 
 
 if __name__ == "__main__":

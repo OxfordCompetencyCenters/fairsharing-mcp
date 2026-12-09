@@ -15,6 +15,7 @@ from fairsharing_mcp.formatters import (
     LIST_ASSOCIATIONS_REMEDY,
     build_fairsharing_url,
     escape_md_table,
+    extract_record_details,
     format_record_detail,
     format_record_summary,
     truncation_notice,
@@ -54,13 +55,28 @@ async def get_record(
 ) -> str:
     """Get detailed information about a specific FAIRsharing record.
 
+    Returns the record's basic fields, subjects, domains, taxonomies, countries,
+    publications, licences (with relation type), user-defined tags, relationships,
+    and these curated details:
+      - organisations with relation type (maintains/funds/...), lead flag, ROR ID, grant
+      - maintainers (count and user IDs/usernames; no emails)
+      - support links (type, name, URL)
+      - data access points / processes (access method e.g. REST, SPARQL; read/write)
+      - associated tools
+      - certifications and community badges
+      - cross-references to other registries (e.g. re3data)
+      - contacts (name, email, ORCID) and deprecation date/reason
+    Both formats carry the same data. Empty categories are listed explicitly
+    (markdown "Not recorded" line; [] in JSON), so an empty value means the
+    record has none, not that it could not be retrieved.
+
     Args:
         record_id: The FAIRsharing record ID (integer)
         output_format: Output format: "markdown" (default) for human-readable output,
             "json" for machine-readable structured data suitable for programmatic chaining.
 
     Returns:
-        Comprehensive record details including relationships, publications, etc.
+        Comprehensive record details as described above.
     """
     try:
         record_id = validate_record_id(record_id)
@@ -78,6 +94,7 @@ async def get_record(
 
         if output_format == "json":
             _doi = record.get("doi")
+            details = extract_record_details(record)
 
             # Associations used to be omitted from JSON entirely, which made the
             # machine-readable format strictly less informative than the markdown one.
@@ -126,6 +143,14 @@ async def get_record(
                     "description": record.get("description"),
                     "created_at": record.get("createdAt"),
                     "updated_at": record.get("updatedAt"),
+                    "is_approved": record.get("isApproved"),
+                    "is_maintained": record.get("isMaintained"),
+                    "is_recommended": record.get("isRecommended"),
+                    "object_types": [
+                        o.get("label")
+                        for o in record.get("objectTypes") or []
+                        if o.get("label") and o["label"] != "object type not found"
+                    ],
                     "subjects": [
                         s.get("label") for s in record.get("subjects", []) if s.get("label")
                     ],
@@ -133,7 +158,7 @@ async def get_record(
                         d.get("label") for d in record.get("domains", []) if d.get("label")
                     ],
                     "taxonomies": [
-                        t.get("name") for t in record.get("taxonomies", []) if t.get("name")
+                        t.get("label") for t in record.get("taxonomies", []) if t.get("label")
                     ],
                     "countries": [
                         c.get("name") for c in record.get("countries", []) if c.get("name")
@@ -142,6 +167,7 @@ async def get_record(
                         {
                             "name": ll.get("licence", {}).get("name"),
                             "url": ll.get("licence", {}).get("url"),
+                            "relation": ll.get("relation"),
                         }
                         for ll in record.get("licenceLinks", [])
                         if ll.get("licence")
@@ -167,16 +193,23 @@ async def get_record(
                         if assoc_truncated
                         else "Complete: all associations for this record are included above."
                     ),
-                    "maintainer_count": (
-                        len(record["maintainers"])
-                        if record.get("maintainers") is not None
-                        else None
-                    ),
+                    # null = not fetched; 0 / [] = the record has none.
+                    "maintainer_count": details["maintainer_count"],
                     "maintainer_ids": (
-                        [maintainer["id"] for maintainer in (record.get("maintainers") or [])]
-                        if record.get("maintainers") is not None
+                        [m["id"] for m in details["maintainers"]]
+                        if details["maintainer_count"] is not None
                         else None
                     ),
+                    "maintainers": details["maintainers"],
+                    "organisations": details["organisation_links"],
+                    "user_defined_tags": details["user_defined_tags"],
+                    "support_links": details["support_links"],
+                    "access_points": details["access_points"],
+                    "associated_tools": details["associated_tools"],
+                    "certifications_and_badges": details["certifications_and_badges"],
+                    "cross_references": details["cross_references"],
+                    "contacts": details["contacts"],
+                    "deprecation": details["deprecation"],
                 },
                 indent=2,
             )
@@ -980,7 +1013,7 @@ async def filter_records_by_date(
 )
 async def get_records_batch(
     record_ids: Annotated[
-        list[int], Field(min_length=2, max_length=50, description="List of record IDs")
+        list[int], Field(min_length=2, max_length=20, description="List of 2-20 record IDs")
     ],
     output_format: Annotated[
         str,
@@ -995,14 +1028,17 @@ async def get_records_batch(
 
     Retrieves 2-20 records in parallel (chunked to avoid rate limit bursts)
     and returns them as a combined summary. Use this instead of calling
-    get_record in a loop.
+    get_record in a loop. Each record includes its maintainer count and
+    maintainer user IDs, so this is the tool for "which of these records have
+    maintainers?" — for more than 20 records, call it repeatedly in batches of 20.
 
     Args:
         record_ids: List of 2-20 FAIRsharing record IDs.
         output_format: "markdown" (default) or "json" for structured data.
 
     Returns:
-        Combined record summaries or JSON array of record data.
+        Combined record summaries or JSON array of record data, including
+        maintainer_count and maintainer_ids per record.
     """
     if len(record_ids) < 2:
         return "Please provide at least 2 record IDs."
@@ -1043,6 +1079,7 @@ async def get_records_batch(
             json_records = []
             for record in fetched:
                 _doi = record.get("doi")
+                details = extract_record_details(record)
                 json_records.append(
                     {
                         "id": record.get("id"),
@@ -1057,6 +1094,12 @@ async def get_records_batch(
                         "description": record.get("description"),
                         "created_at": record.get("createdAt"),
                         "updated_at": record.get("updatedAt"),
+                        "maintainer_count": details["maintainer_count"],
+                        "maintainer_ids": (
+                            [m["id"] for m in details["maintainers"]]
+                            if details["maintainer_count"] is not None
+                            else None
+                        ),
                     }
                 )
             return json.dumps({"records": json_records, "failed_ids": failed_ids}, indent=2)

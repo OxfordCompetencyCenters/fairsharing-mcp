@@ -182,6 +182,13 @@ Rules:
 • When a user asks a complex question (e.g. "what standards should I use for genomics
   data sharing?"), use `fairsharing_suggest_workflow` or `fairsharing_recommend_tools`
   to plan your approach before calling individual tools.
+• `fairsharing_get_record` returns a record's maintainers (user IDs), organisations
+  with relation type / lead flag / ROR ID / grant, support links, data access points
+  and processes, associated tools, certifications and community badges,
+  cross-references, contacts and licence relation types. Categories it lists as
+  "Not recorded" (or [] in JSON) are empty for that record, not inaccessible.
+  For maintainers of many records, use `fairsharing_get_records_batch` (20 IDs per
+  call; call repeatedly for more).
 • For DMP compliance questions, use `fairsharing_assess_dmp_compliance`.
 • For comparing multiple records, use `fairsharing_compare_records` or
   `fairsharing_compare_unified_quality`.

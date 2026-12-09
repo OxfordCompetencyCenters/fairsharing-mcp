@@ -94,6 +94,225 @@ def truncation_notice(
     return note + "_"
 
 
+def _parse_metadata(record: dict) -> dict:
+    """Return a record's ``metadata`` blob as a dict (the API may send a JSON string)."""
+    meta = record.get("metadata") or {}
+    if isinstance(meta, str):
+        try:
+            meta = _json.loads(meta)
+        except Exception:
+            meta = {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def _dict_list(value) -> list[dict]:
+    """Keep only dict entries of a list-valued metadata field (tolerates junk/None)."""
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+# Categories reported by extract_record_details, in display order, with the label used
+# for the "not recorded" line. Every key is always present in the extractor's output.
+RECORD_DETAIL_CATEGORIES: list[tuple[str, str]] = [
+    ("organisation_links", "organisations"),
+    ("maintainers", "maintainers"),
+    ("support_links", "support links"),
+    ("access_points", "data access points / processes"),
+    ("associated_tools", "associated tools"),
+    ("certifications_and_badges", "certifications and community badges"),
+    ("cross_references", "cross-references"),
+    ("contacts", "contacts"),
+    ("user_defined_tags", "user-defined tags"),
+]
+
+
+def extract_record_details(record: dict) -> dict:
+    """Normalise the record details that live outside the basic fields.
+
+    Most of these come from the ``metadata`` JSON blob (support links, data
+    processes/access points, associated tools, certifications, cross-references,
+    contacts, deprecation); organisation relations come from ``organisationLinks``
+    and maintainers from ``maintainers``. Both get_record output formats consume
+    this one function so they cannot drift apart.
+
+    Every list key is always present (``[]`` when the record has no data), so a
+    caller can tell "this record has none" from "this was not retrieved".
+    ``maintainer_count`` is ``None`` only when the query did not fetch maintainers.
+    Maintainers carry id and username only, never email.
+    """
+    meta = _parse_metadata(record)
+
+    org_links = []
+    raw_links = record.get("organisationLinks")
+    if raw_links is not None:
+        for link in raw_links or []:
+            org = link.get("organisation") or {}
+            grant = link.get("grant") or {}
+            org_links.append(
+                {
+                    "organisation_id": org.get("id"),
+                    "name": org.get("name"),
+                    "relation": link.get("relation"),
+                    "is_lead": bool(link.get("isLead")),
+                    "ror": org.get("rorLink") or None,
+                    "grant": grant.get("name") or None,
+                }
+            )
+    else:
+        # Older query shapes only carry organisation names: relation is unknown.
+        for org in record.get("organisations") or []:
+            org_links.append(
+                {
+                    "organisation_id": org.get("id"),
+                    "name": org.get("name"),
+                    "relation": None,
+                    "is_lead": None,
+                    "ror": None,
+                    "grant": None,
+                }
+            )
+
+    raw_maintainers = record.get("maintainers")
+    maintainers = [
+        {"id": m.get("id"), "username": m.get("username")}
+        for m in (raw_maintainers or [])
+        if isinstance(m, dict)
+    ]
+
+    deprecation = None
+    if meta.get("deprecation_reason") or meta.get("deprecation_date"):
+        deprecation = {
+            "date": meta.get("deprecation_date"),
+            "reason": meta.get("deprecation_reason"),
+        }
+
+    return {
+        "organisation_links": org_links,
+        "maintainer_count": len(maintainers) if raw_maintainers is not None else None,
+        "maintainers": maintainers,
+        "support_links": [
+            {"type": s.get("type"), "name": s.get("name"), "url": s.get("url")}
+            for s in _dict_list(meta.get("support_links"))
+        ],
+        "access_points": [
+            {
+                "name": p.get("name"),
+                "type": p.get("type"),
+                "access_method": p.get("access_method"),
+                "url": p.get("url"),
+                "documentation_url": p.get("documentation_url"),
+                "example_url": p.get("example_url"),
+            }
+            for p in _dict_list(meta.get("data_processes_and_conditions"))
+        ],
+        "associated_tools": [
+            {"name": t.get("name"), "url": t.get("url")}
+            for t in _dict_list(meta.get("associated_tools"))
+        ],
+        "certifications_and_badges": [
+            {"name": c.get("name"), "url": c.get("url")}
+            for c in _dict_list(meta.get("certifications_and_community_badges"))
+        ],
+        "cross_references": [
+            {"portal": x.get("portal"), "name": x.get("name"), "url": x.get("url")}
+            for x in _dict_list(meta.get("cross_references"))
+        ],
+        "contacts": [
+            {
+                "name": c.get("contact_name"),
+                "email": c.get("contact_email"),
+                "orcid": c.get("contact_orcid"),
+            }
+            for c in _dict_list(meta.get("contacts"))
+        ],
+        "user_defined_tags": [
+            t.get("label") for t in (record.get("userDefinedTags") or []) if t.get("label")
+        ],
+        "deprecation": deprecation,
+    }
+
+
+def _link(name: str | None, url: str | None) -> str:
+    """Render ``[name](url)`` when both exist, else whichever is present."""
+    if name and url:
+        return f"[{name}]({url})"
+    return name or url or "Unknown"
+
+
+def _render_record_details(details: dict, lines: list[str]) -> None:
+    """Append markdown sections for extract_record_details() output (minus organisations
+    and tags, which format_record_detail renders in their existing positions)."""
+    count = details["maintainer_count"]
+    if count is not None:
+        lines.append("## Maintainers")
+        if count:
+            lines.append(f"{count} maintainer(s):")
+            for m in details["maintainers"]:
+                user = f" ({m['username']})" if m.get("username") else ""
+                lines.append(f"- User ID {m['id']}{user}")
+        else:
+            lines.append("No maintainers are assigned to this record.")
+        lines.append("")
+
+    if details["support_links"]:
+        lines.append("## Support Links")
+        for s in details["support_links"]:
+            kind = f"**{s['type']}:** " if s.get("type") else ""
+            lines.append(f"- {kind}{_link(s.get('name'), s.get('url'))}")
+        lines.append("")
+
+    if details["access_points"]:
+        lines.append("## Data Access & Processes")
+        for p in details["access_points"]:
+            bits = [b for b in (p.get("access_method"), p.get("type")) if b]
+            extra = f" ({', '.join(bits)})" if bits else ""
+            line = f"- {_link(p.get('name'), p.get('url'))}{extra}"
+            if p.get("documentation_url"):
+                line += f" — [documentation]({p['documentation_url']})"
+            if p.get("example_url"):
+                line += f" — [example]({p['example_url']})"
+            lines.append(line)
+        lines.append("")
+
+    if details["associated_tools"]:
+        lines.append("## Associated Tools")
+        for t in details["associated_tools"]:
+            lines.append(f"- {_link(t.get('name'), t.get('url'))}")
+        lines.append("")
+
+    if details["certifications_and_badges"]:
+        lines.append("## Certifications & Community Badges")
+        for c in details["certifications_and_badges"]:
+            lines.append(f"- {_link(c.get('name'), c.get('url'))}")
+        lines.append("")
+
+    if details["cross_references"]:
+        lines.append("## Cross-References")
+        for x in details["cross_references"]:
+            portal = f"**{x['portal']}:** " if x.get("portal") else ""
+            lines.append(f"- {portal}{_link(x.get('name'), x.get('url'))}")
+        lines.append("")
+
+    if details["contacts"]:
+        lines.append("## Contacts")
+        for c in details["contacts"]:
+            parts = [c.get("name") or "Unnamed contact"]
+            if c.get("email"):
+                parts.append(c["email"])
+            if c.get("orcid"):
+                parts.append(f"ORCID {c['orcid']}")
+            lines.append(f"- {' — '.join(parts)}")
+        lines.append("")
+
+    dep = details["deprecation"]
+    if dep:
+        lines.append("## Deprecation")
+        if dep.get("date"):
+            lines.append(f"- **Date:** {dep['date']}")
+        if dep.get("reason"):
+            lines.append(f"- **Reason:** {dep['reason']}")
+        lines.append("")
+
+
 def extract_fair_indicators(record: dict) -> dict:
     """Extract FAIR indicator values from a record's metadata JSON blob.
 
@@ -105,12 +324,7 @@ def extract_fair_indicators(record: dict) -> dict:
     For ``data_access_condition`` the value is a nested dict like ``{'type': 'open'}``
     — this function extracts the ``type`` value automatically.
     """
-    meta = record.get("metadata") or {}
-    if isinstance(meta, str):
-        try:
-            meta = _json.loads(meta)
-        except Exception:
-            meta = {}
+    meta = _parse_metadata(record)
 
     def _get(key: str, nested_key: str | None = None):
         val = meta.get(key)
@@ -199,6 +413,15 @@ def format_record_summary(record: dict) -> str:
     rec_id = record.get("id")
     if rec_id:
         lines.append(f"- **ID:** {rec_id}")
+
+    # Only records fetched with GET_RECORD_QUERY (e.g. get_records_batch) carry
+    # maintainers; search results do not, so the line is skipped for them.
+    maintainers = record.get("maintainers")
+    if maintainers is not None:
+        ids = [str(m.get("id")) for m in maintainers if isinstance(m, dict)]
+        lines.append(
+            f"- **Maintainers:** {len(ids)}" + (f" (user IDs: {', '.join(ids)})" if ids else "")
+        )
 
     # FAIR indicator summary for database records (when fields are present)
     fair_fields = [
@@ -337,18 +560,31 @@ def format_record_detail(record: dict) -> str:
         lines.append(", ".join(country_names))
         lines.append("")
 
-    # Organisations
-    organisations = record.get("organisations", [])
-    if organisations:
+    # Organisations — relation, lead flag, ROR and grant come from organisationLinks;
+    # homepages from the plain organisations list.
+    details = extract_record_details(record)
+    org_links = details["organisation_links"]
+    if org_links:
+        homepages = {o.get("id"): o.get("homepage") for o in record.get("organisations") or [] if o}
         lines.append("## Organisations")
         org_limit = config.get_display_limit("organisations")
-        to_show = organisations[:org_limit] if org_limit else organisations
-        for org in to_show:
-            name = org.get("name", "Unknown")
-            homepage = org.get("homepage", "")
-            lines.append(f"- {name}" + (f" ({homepage})" if homepage else ""))
-        if org_limit and len(organisations) > org_limit:
-            lines.append(truncation_notice(org_limit, len(organisations), "organisations"))
+        to_show = org_links[:org_limit] if org_limit else org_links
+        for link in to_show:
+            line = f"- {link.get('name') or 'Unknown'}"
+            homepage = homepages.get(link.get("organisation_id"))
+            if homepage:
+                line += f" ({homepage})"
+            if link.get("relation"):
+                line += f" — **{link['relation']}**"
+            if link.get("is_lead"):
+                line += " (lead)"
+            if link.get("ror"):
+                line += f" — ROR: {link['ror']}"
+            if link.get("grant"):
+                line += f" — grant: {link['grant']}"
+            lines.append(line)
+        if org_limit and len(org_links) > org_limit:
+            lines.append(truncation_notice(org_limit, len(org_links), "organisations"))
         lines.append("")
 
     # Publications
@@ -396,6 +632,10 @@ def format_record_detail(record: dict) -> str:
         lines.append(", ".join(tag_labels))
         lines.append("")
 
+    # Maintainers, support links, access points, tools, certifications,
+    # cross-references, contacts, deprecation.
+    _render_record_details(details, lines)
+
     # Relationships.
     # assoc_limit is resolved up front, NOT inside the outgoing branch: a record with
     # zero outgoing but some incoming associations used to raise UnboundLocalError here.
@@ -426,6 +666,16 @@ def format_record_detail(record: dict) -> str:
         _render_associations(
             reverse_associations, "fairsharingRecord", "## Related Records (Incoming)"
         )
+
+    # Say explicitly which categories are empty, so "this record has none" is not
+    # mistaken for "the tool could not retrieve it".
+    empty = [
+        label
+        for key, label in RECORD_DETAIL_CATEGORIES
+        if not details[key] and not (key == "maintainers" and details["maintainer_count"] is None)
+    ]
+    if empty:
+        lines.append(f"_Not recorded for this record: {', '.join(empty)}._")
 
     return "\n".join(lines)
 

@@ -90,6 +90,12 @@ query GetRecord($id: ID!) {
             fairsharingRecord { id name abbreviation registry type status doi }
             recordAssocLabel
         }
+        organisationLinks {
+            relation
+            isLead
+            organisation { id name rorLink }
+            grant { id name }
+        }
         # id + username only: maintainer email is account data, not record metadata.
         maintainers { id username }
     }
