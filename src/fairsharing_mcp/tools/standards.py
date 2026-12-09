@@ -12,6 +12,7 @@ from fairsharing_mcp import app
 from fairsharing_mcp.client import FAIRsharingError
 from fairsharing_mcp.constants import STANDARD_COMPREHENSIVE_WEIGHTS
 from fairsharing_mcp.formatters import (
+    ESTIMATE_NOTE,
     LIST_ASSOCIATIONS_REMEDY,
     build_fairsharing_url,
     truncation_notice,
@@ -147,6 +148,7 @@ def _score_standard(record: dict) -> dict:
         "max": 10.0,
         "grade": grade,
         "components": components,
+        "score_note": ESTIMATE_NOTE.strip("_"),
         "confidence": confidence,
         "confidence_note": confidence_note,
     }
@@ -881,6 +883,7 @@ async def analyze_standard_adoption(
                     "total_outbound": len(outgoing),
                     "health_score": health_score,
                     "health_label": health_labels.get(min(health_score, 6), "Unknown"),
+                    "score_note": ESTIMATE_NOTE.strip("_"),
                 },
                 indent=2,
             )
@@ -988,6 +991,7 @@ async def analyze_standard_adoption(
         }
         health = health_labels.get(min(health_score, 6), "Unknown")
         lines.append(f"- **Adoption health:** {health} ({health_score}/6)")
+        lines.append(f"  {ESTIMATE_NOTE}")
 
         # Suggested next steps to guide multi-hop exploration
         lines.append("")
@@ -1065,6 +1069,7 @@ async def get_standard_quality_profile(
                     "confidence": std_confidence,
                     "confidence_note": std_confidence_note,
                     "components": components,
+                    "score_note": ESTIMATE_NOTE.strip("_"),
                 },
                 indent=2,
             )
@@ -1072,6 +1077,7 @@ async def get_standard_quality_profile(
         lines = [
             f"# Standard Quality Profile: {record.get('name')}",
             f"**Score:** {score:.1f}/10.0 (Grade: {grade})",
+            ESTIMATE_NOTE,
             f"**Confidence:** {std_confidence} — {std_confidence_note}",
             "",
             "_Scoring uses heuristic weights (identity 3, maintenance 2, adoption 3, "

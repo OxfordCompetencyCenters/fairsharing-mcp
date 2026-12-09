@@ -1075,6 +1075,7 @@ def format_database_quality_profile(record: dict) -> str:
         )
         if total_rated > 0:
             lines.append(f"**Grade:** {grade} ({detailed['pct_rated']:.0f}% of rated indicators)")
+            lines.append(ESTIMATE_NOTE)
             # Show conservative grade when it differs (missing data causes inflation)
             if detailed["grade_conservative"] != grade:
                 lines.append(
@@ -1089,6 +1090,15 @@ def format_database_quality_profile(record: dict) -> str:
 
     lines.append("")
     return "\n".join(lines)
+
+
+# Shown next to every score/grade this server computes. Graded answers showed models
+# quoting these as FAIRsharing's own ratings when the caveat sat at the end of the output.
+ESTIMATE_NOTE = (
+    "_Estimate computed by this server from FAIRsharing record fields. FAIRsharing does "
+    "not publish this score or grade: present it as an estimate, never as a FAIRsharing "
+    "rating._"
+)
 
 
 def compute_fair_score(record: dict) -> tuple[float, int, str]:

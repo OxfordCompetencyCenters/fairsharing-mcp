@@ -16,6 +16,7 @@ from fairsharing_mcp.constants import (
     MAX_COMPARE_UNIFIED,
 )
 from fairsharing_mcp.formatters import (
+    ESTIMATE_NOTE,
     build_fairsharing_url,
     compute_fair_score_detailed,
     extract_fair_indicators,
@@ -949,6 +950,7 @@ async def _compute_quality_for_record(record_id: int) -> dict:
         "confidence": confidence,
         "confidence_note": normalized["confidence_note"],
         "components": components,
+        "score_note": ESTIMATE_NOTE.strip("_"),
     }
 
 
@@ -1004,6 +1006,7 @@ async def get_unified_quality_score(
             f"**Registry:** {result['registry']}",
             f"**Normalized Score:** {result['normalized_score']}/100 (Grade: {result['unified_grade']})",
             f"**Original Score:** {result['raw_score']:.1f}/{result['raw_max']:.0f}",
+            ESTIMATE_NOTE,
             f"**Confidence:** {result['confidence']} — {result['confidence_note']}",
             "",
             "## Scoring Breakdown",
@@ -1373,6 +1376,7 @@ async def get_comprehensive_quality_profile(
                     "confidence": result["confidence"],
                     "confidence_note": result["confidence_note"],
                     "indicators": result["indicators"],
+                    "score_note": ESTIMATE_NOTE.strip("_"),
                 },
                 indent=2,
             )
@@ -1383,6 +1387,7 @@ async def get_comprehensive_quality_profile(
             f"**Registry:** {registry}",
             f"**Score:** {result['total_score']}/{result['max_score']} "
             f"({result['normalized_pct']}%) — Grade: **{result['grade']}**",
+            ESTIMATE_NOTE,
             f"**Confidence:** {result['confidence']} — {result['confidence_note']}",
             "",
         ]

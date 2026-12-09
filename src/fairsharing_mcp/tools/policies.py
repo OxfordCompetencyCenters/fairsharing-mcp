@@ -19,6 +19,7 @@ from fairsharing_mcp.constants import (
     POLICY_TYPES,
 )
 from fairsharing_mcp.formatters import (
+    ESTIMATE_NOTE,
     build_fairsharing_url,
     format_policy_detail,
     truncation_notice,
@@ -140,6 +141,7 @@ def _score_policy(record: dict) -> dict:
         "max": 10.0,
         "grade": grade,
         "components": components,
+        "score_note": ESTIMATE_NOTE.strip("_"),
         "confidence": confidence,
         "confidence_note": confidence_note,
     }
@@ -1510,6 +1512,7 @@ async def get_policy_quality_profile(
                     "confidence": pol_confidence,
                     "confidence_note": pol_confidence_note,
                     "components": components,
+                    "score_note": ESTIMATE_NOTE.strip("_"),
                 },
                 indent=2,
             )
@@ -1517,6 +1520,7 @@ async def get_policy_quality_profile(
         lines = [
             f"# Policy Quality Profile: {record.get('name')}",
             f"**Score:** {score:.1f}/10.0 (Grade: {grade})",
+            ESTIMATE_NOTE,
             f"**Confidence:** {pol_confidence} — {pol_confidence_note}",
             "",
             "_Scoring uses heuristic weights (mandates 4, coverage 4, recommendations 2) "
