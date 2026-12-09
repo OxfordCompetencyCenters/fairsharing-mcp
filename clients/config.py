@@ -45,7 +45,9 @@ def load_config() -> ClientConfig:
         sys.exit(1)
 
     provider = os.environ.get("LLM_PROVIDER", "openai").lower()
-    model = os.environ.get("LLM_MODEL", "gpt-5.3-chat-latest")
+    # "openai/chat-latest" is the OpenAI latest-chat alias on the Lagrange endpoint
+    # (OPENAI_BASE_URL); "gpt-5.3-chat-latest" is not served there and returns 404.
+    model = os.environ.get("LLM_MODEL", "openai/chat-latest")
 
     mcp_server_command = os.environ.get("MCP_SERVER_COMMAND", "uv")
     raw_args = os.environ.get("MCP_SERVER_ARGS", "run,fairsharing-mcp")
