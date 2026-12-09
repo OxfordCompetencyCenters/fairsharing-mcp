@@ -782,8 +782,13 @@ async def analyze_standard_adoption(
         outgoing = record.get("recordAssociations", [])
         incoming = record.get("reverseRecordAssociations", [])
 
-        # Categorize incoming relationships (who points TO this record)
+        # Categorize incoming relationships (who points TO this record). Databases are
+        # split by relationship: "implements" and "outputs" are adoption; "related_to" is
+        # a looser link. They were once merged into one "implementing" list that also took
+        # standards implementing this one and dropped databases that output it.
         implementing_dbs = []
+        outputting_dbs = []
+        related_dbs = []
         recommending_policies = []
         including_collections = []
         related_standards = []
@@ -803,10 +808,12 @@ async def analyze_standard_adoption(
                 "label": label,
             }
 
-            if label == "implements" or (
-                reg == "Database" and label in ("implements", "related_to")
-            ):
+            if reg == "Database" and label == "implements":
                 implementing_dbs.append(entry)
+            elif reg == "Database" and label == "outputs":
+                outputting_dbs.append(entry)
+            elif reg == "Database":
+                related_dbs.append(entry)
             elif reg == "Policy" and label in ("recommends", "profiles"):
                 recommending_policies.append(entry)
             elif reg == "Collection" and label == "collects":
@@ -815,6 +822,19 @@ async def analyze_standard_adoption(
                 related_standards.append(entry)
             else:
                 other_incoming.append(entry)
+
+        # Distinct databases that adopt the standard (implement or output it), and that link
+        # to it in any way. A database can hold more than one relationship.
+        adopting_db_ids = {e["id"] for e in implementing_dbs + outputting_dbs}
+        linked_db_ids = adopting_db_ids | {e["id"] for e in related_dbs}
+        n_adopting = len(adopting_db_ids)
+        db_link_counts = {
+            "implements": len(implementing_dbs),
+            "outputs": len(outputting_dbs),
+            "related_to_or_other": len(related_dbs),
+            "distinct_adopting_databases": n_adopting,
+            "distinct_linked_databases": len(linked_db_ids),
+        }
 
         # Categorize outgoing
         outgoing_standards = []
@@ -839,11 +859,11 @@ async def analyze_standard_adoption(
         if output_format == "json":
             # Health rating
             health_score = 0
-            if len(implementing_dbs) >= 10:
+            if n_adopting >= 10:
                 health_score += 3
-            elif len(implementing_dbs) >= 3:
+            elif n_adopting >= 3:
                 health_score += 2
-            elif len(implementing_dbs) >= 1:
+            elif n_adopting >= 1:
                 health_score += 1
             if len(recommending_policies) >= 3:
                 health_score += 2
@@ -866,9 +886,23 @@ async def analyze_standard_adoption(
                     "name": name,
                     "abbreviation": abbrev,
                     "registry": registry,
+                    "database_link_counts": db_link_counts,
                     "implementing_databases": [
                         {"id": e["id"], "name": e["name"], "status": e.get("status", "")}
                         for e in implementing_dbs
+                    ],
+                    "outputting_databases": [
+                        {"id": e["id"], "name": e["name"], "status": e.get("status", "")}
+                        for e in outputting_dbs
+                    ],
+                    "related_databases": [
+                        {
+                            "id": e["id"],
+                            "name": e["name"],
+                            "status": e.get("status", ""),
+                            "label": e["label"],
+                        }
+                        for e in related_dbs
                     ],
                     "recommending_policies": [
                         {"id": e["id"], "name": e["name"]} for e in recommending_policies
@@ -917,17 +951,28 @@ async def analyze_standard_adoption(
             return result
 
         # Report
-        lines.append("## Implementing Databases")
-        if implementing_dbs:
-            active = [d for d in implementing_dbs if d.get("status") == "ready"]
-            deprecated = [d for d in implementing_dbs if d.get("status") == "deprecated"]
-            lines.append(
-                f"**{len(implementing_dbs)} databases** ({len(active)} active, {len(deprecated)} deprecated)"
-            )
-            lines.extend(_format_entries(implementing_dbs))
-        else:
-            lines.append("_No databases found implementing this standard._")
+        lines.append("## Databases")
+        lines.append(
+            f"**{len(linked_db_ids)} distinct databases** link to this record: "
+            f"{len(implementing_dbs)} implement it, {len(outputting_dbs)} output it, "
+            f"{len(related_dbs)} are only related to it. "
+            f"{n_adopting} distinct databases adopt it (implement or output)."
+        )
         lines.append("")
+        for title, group, empty in (
+            ("Implementing", implementing_dbs, "No databases implement this record."),
+            ("Outputting", outputting_dbs, "No databases output this record."),
+            ("Related (looser link)", related_dbs, "No other database links."),
+        ):
+            lines.append(f"### {title} ({len(group)})")
+            if group:
+                active = [d for d in group if d.get("status") == "ready"]
+                deprecated = [d for d in group if d.get("status") == "deprecated"]
+                lines.append(f"{len(active)} active, {len(deprecated)} deprecated")
+                lines.extend(_format_entries(group))
+            else:
+                lines.append(f"_{empty}_")
+            lines.append("")
 
         lines.append("## Recommending Policies")
         if recommending_policies:
@@ -958,7 +1003,11 @@ async def analyze_standard_adoption(
 
         # Adoption health summary
         lines.append("## Adoption Summary")
-        lines.append(f"- **Database adoption:** {len(implementing_dbs)} databases")
+        lines.append(
+            f"- **Database adoption:** {n_adopting} distinct databases "
+            f"(implements {len(implementing_dbs)}, outputs {len(outputting_dbs)}; "
+            f"another {len(linked_db_ids) - n_adopting} only related)"
+        )
         lines.append(f"- **Policy endorsement:** {len(recommending_policies)} policies")
         lines.append(f"- **Collection membership:** {len(including_collections)} collections")
         lines.append(f"- **Related standards:** {len(related_standards)}")
@@ -967,11 +1016,11 @@ async def analyze_standard_adoption(
 
         # Health rating
         health_score = 0
-        if len(implementing_dbs) >= 10:
+        if n_adopting >= 10:
             health_score += 3
-        elif len(implementing_dbs) >= 3:
+        elif n_adopting >= 3:
             health_score += 2
-        elif len(implementing_dbs) >= 1:
+        elif n_adopting >= 1:
             health_score += 1
         if len(recommending_policies) >= 3:
             health_score += 2

@@ -248,7 +248,7 @@ All tools are prefixed with `fairsharing_` and support both `markdown` (default)
 |------|-------------|
 | `fairsharing_find_standards_for_database` | Find standards used by a database |
 | `fairsharing_find_databases_for_standard` | Find databases implementing a standard |
-| `fairsharing_analyze_standard_adoption` | Analyze adoption metrics for a standard |
+| `fairsharing_analyze_standard_adoption` | Adoption of a standard: databases that implement, output or relate to it (distinct counts), policies, collections |
 | `fairsharing_get_standard_quality_profile` | Quality scorecard for a standard |
 | `fairsharing_compute_maturity_index` | Platform-wide Standards Maturity Index |
 | `fairsharing_find_emerging_standards` | Discover emerging/recently-created standards |

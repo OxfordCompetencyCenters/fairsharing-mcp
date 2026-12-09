@@ -31,7 +31,7 @@ The FAIRsharing MCP Server is a Model Context Protocol (MCP) server that exposes
 | Skills (`SKILL.md` playbooks) | 4 |
 | Lines of code (source) | 23,543 |
 | Lines of code (tests) | 9,995 |
-| Test count | 391 |
+| Test count | 396 |
 | GraphQL query constants | 28 |
 | Graph algorithms | 8 (pure Python, no networkx) |
 | Python version | 3.10+ |
@@ -474,7 +474,7 @@ All tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 |---|------|-----------|---------|
 | 33 | `find_standards_for_database` | record_id, output_format | Standards used/implemented by a database |
 | 34 | `find_databases_for_standard` | record_id, countries, output_format | Databases implementing a standard |
-| 35 | `analyze_standard_adoption` | record_id, output_format | Adoption breakdown by registry type |
+| 35 | `analyze_standard_adoption` | record_id, output_format | Adoption breakdown: databases split by relationship (implements / outputs / related) with distinct counts, policies, collections, standards |
 | 36 | `get_standard_quality_profile` | record_id, output_format | Detailed quality scoring (0–10) with component breakdown |
 | 37 | `compute_maturity_index` | subjects, min_adoption, damping, output_format | Platform-wide Standard Maturity Index with configurable weights |
 | 38 | `find_emerging_standards` | subject, max_age_years, output_format | 3-category classification: emerging, recently-created-unadopted, old-unadopted |
@@ -892,7 +892,7 @@ async def some_tool(record_id: int, output_format: str = "markdown") -> str:
 | Test file | `tests/test_server.py` |
 | Shared fixtures | `tests/conftest.py` |
 | Test class | `TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase)` |
-| Total tests | 391 |
+| Total tests | 396 |
 | Test runner | pytest (not a declared dependency — see 10.6) |
 | CI | GitHub CodeQL default setup only; the test suite is **not** run in CI |
 
@@ -986,7 +986,7 @@ calls `load_dotenv()`); in a fresh clone or CI use `FAIRSHARING_API_KEY=dummy`. 
 makes a real network call.
 
 ```bash
-# Full suite (expected: 391 passed)
+# Full suite (expected: 396 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Single test
@@ -1329,4 +1329,4 @@ All scoring weights are **heuristic, not empirically calibrated**. Output includ
 
 ---
 
-*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 100 tools (+ optional `fairsharing_ask`), 391 tests, 28 GraphQL query constants, 4 skills.*
+*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 100 tools (+ optional `fairsharing_ask`), 396 tests, 28 GraphQL query constants, 4 skills.*

@@ -9835,6 +9835,74 @@ class TestGetUsers(unittest.IsolatedAsyncioTestCase):
         self.assertIn("fairsharing_get_users", FAIRSHARING_INSTRUCTIONS)
 
 
+class TestAdoptionDatabaseCategories(unittest.IsolatedAsyncioTestCase):
+    """Databases are counted per relationship; standards never count as databases."""
+
+    @staticmethod
+    def _assoc(i, registry, label, status="ready"):
+        return {
+            "fairsharingRecord": {
+                "id": i,
+                "name": f"R{i}",
+                "abbreviation": "",
+                "registry": registry,
+                "type": "",
+                "status": status,
+            },
+            "recordAssocLabel": label,
+        }
+
+    def _record(self):
+        incoming = [
+            self._assoc(1, "Database", "implements"),
+            self._assoc(2, "Database", "implements", "deprecated"),
+            self._assoc(2, "Database", "outputs", "deprecated"),  # same db, two links
+            self._assoc(3, "Database", "outputs"),
+            self._assoc(4, "Database", "related_to"),
+            self._assoc(5, "Standard", "implements"),  # a standard, not a database
+            self._assoc(6, "Policy", "recommends"),
+        ]
+        return {
+            "fairsharingRecord": {
+                "id": 18,
+                "name": "SBML",
+                "abbreviation": "SBML",
+                "registry": "Standard",
+                "status": "ready",
+                "recordAssociations": [],
+                "reverseRecordAssociations": incoming,
+            }
+        }
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_json_counts(self, mock_get_client):
+        mock_get_client.return_value.query = AsyncMock(return_value=self._record())
+        data = json.loads(await analyze_standard_adoption(18, output_format="json"))
+        self.assertEqual(
+            data["database_link_counts"],
+            {
+                "implements": 2,
+                "outputs": 2,
+                "related_to_or_other": 1,
+                "distinct_adopting_databases": 3,
+                "distinct_linked_databases": 4,
+            },
+        )
+        self.assertEqual([d["id"] for d in data["implementing_databases"]], [1, 2])
+        self.assertEqual([d["id"] for d in data["outputting_databases"]], [2, 3])
+        self.assertEqual([d["id"] for d in data["related_databases"]], [4])
+        self.assertEqual([s["id"] for s in data["related_standards"]], [5])
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_markdown_states_each_relationship(self, mock_get_client):
+        mock_get_client.return_value.query = AsyncMock(return_value=self._record())
+        md = await analyze_standard_adoption(18)
+        self.assertIn("**4 distinct databases** link to this record", md)
+        self.assertIn("2 implement it, 2 output it, 1 are only related to it", md)
+        self.assertIn("### Outputting (2)", md)
+        self.assertIn("3 distinct databases adopt it", md)
+
+
 class TestRecordedFieldsSurfaced(unittest.TestCase):
     """Fields that exist in the metadata blob reach the output (they were once dropped)."""
 
