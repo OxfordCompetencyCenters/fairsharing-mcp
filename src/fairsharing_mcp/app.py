@@ -187,8 +187,8 @@ Rules:
   and processes, associated tools, certifications and community badges,
   cross-references, contacts and licence relation types. Categories it lists as
   "Not recorded" (or [] in JSON) are empty for that record, not inaccessible.
-  For maintainers of many records, use `fairsharing_get_records_batch` (20 IDs per
-  call; call repeatedly for more).
+  For maintainers of many records, use `fairsharing_get_records_batch` (up to 60
+  IDs per call; call repeatedly for more).
 • For DMP compliance questions, use `fairsharing_assess_dmp_compliance`.
 • For comparing multiple records, use `fairsharing_compare_records` or
   `fairsharing_compare_unified_quality`.

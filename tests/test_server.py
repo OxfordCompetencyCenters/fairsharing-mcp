@@ -29,6 +29,7 @@ from fairsharing_mcp.tools.comparison import (
     assess_dmp_compliance,
     check_policy_database_compliance,
     compare_multiple_records,
+    compare_subject_landscapes,
     find_compliant_standards,
 )
 from fairsharing_mcp.tools.curator import batch_audit_metadata
@@ -6142,8 +6143,12 @@ class TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase):
         self.assertIn("at least 2", result)
 
     async def test_compare_databases_quality_too_many(self):
-        result = await compare_databases_quality(list(range(11)))
-        self.assertIn("at most 10", result)
+        from fairsharing_mcp import constants
+
+        cap = constants.MAX_COMPARE_DB_QUALITY
+
+        result = await compare_databases_quality(list(range(cap + 1)))
+        self.assertIn(f"at most {cap}", result)
 
     # ── Phase 4: Full Test Coverage — Database Quality Ranking ──────────
 
@@ -6686,8 +6691,12 @@ class TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase):
         self.assertIn("at least 2", result)
 
     async def test_get_records_batch_too_many(self):
-        result = await get_records_batch(list(range(21)))
-        self.assertIn("at most 20", result)
+        from fairsharing_mcp import constants
+
+        cap = constants.MAX_BATCH_RECORDS
+
+        result = await get_records_batch(list(range(cap + 1)))
+        self.assertIn(f"at most {cap}", result)
 
     @patch("fairsharing_mcp.app.get_client")
     async def test_get_record_types(self, mock_get_client):
@@ -9162,25 +9171,137 @@ class TestRecordDetailsExposure(unittest.IsolatedAsyncioTestCase):
 
 
 class TestListLimitSchemaMatchesCode(unittest.IsolatedAsyncioTestCase):
-    """A tool's published schema (maxItems) must equal the limit its code enforces.
-    compare_multiple_records advertised 50 and get_records_batch 50, while the code
-    rejected more than 10 and 20: a client trusting the schema got an error."""
+    """Every list-limited parameter's published schema (maxItems) must equal the
+    limit its code enforces, and both must come from fairsharing_mcp.constants.
+    Several tools disagreed: schemas advertised 50 while code rejected >10, or code
+    silently truncated (graph seeds) or clamped (max_per_country) below the schema.
+    A client trusting the schema then got an error or silently partial results."""
 
-    async def _max_items(self, tool_name: str, param: str) -> int:
+    @staticmethod
+    def _cases():
+        from fairsharing_mcp import constants as k
+
+        return [
+            # tool name, parameter, limit, call with limit+1 items
+            (
+                "fairsharing_get_records_batch",
+                "record_ids",
+                k.MAX_BATCH_RECORDS,
+                lambda n: get_records_batch(list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_compare_multiple_records",
+                "record_ids",
+                k.MAX_COMPARE_RECORDS,
+                lambda n: compare_multiple_records(list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_compare_databases_quality",
+                "record_ids",
+                k.MAX_COMPARE_DB_QUALITY,
+                lambda n: compare_databases_quality(list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_compare_unified_quality",
+                "record_ids",
+                k.MAX_COMPARE_UNIFIED,
+                lambda n: compare_unified_quality(list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_assess_dmp_compliance",
+                "database_ids",
+                k.MAX_DMP_DATABASES,
+                lambda n: assess_dmp_compliance(1, list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_find_compliant_standards",
+                "policy_ids",
+                k.MAX_COMPLIANT_POLICIES,
+                lambda n: find_compliant_standards(list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_find_compliant_standards",
+                "database_ids",
+                k.MAX_COMPLIANT_DATABASES,
+                lambda n: find_compliant_standards([1, 2], list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_detect_policy_conflicts",
+                "policy_ids",
+                k.MAX_CONFLICT_POLICIES,
+                lambda n: detect_policy_conflicts(list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_compare_subject_landscapes",
+                "subjects",
+                k.MAX_COMPARE_SUBJECTS,
+                lambda n: compare_subject_landscapes([f"s{i}" for i in range(n)]),
+            ),
+            (
+                "fairsharing_compare_policies_by_country",
+                "countries",
+                k.MAX_COMPARE_COUNTRIES,
+                lambda n: compare_policies_by_country(
+                    [f"c{i}" for i in range(n)], max_per_country=1
+                ),
+            ),
+            (
+                "fairsharing_analyze_graph_comprehensive",
+                "additional_seed_ids",
+                k.MAX_GRAPH_EXTRA_SEEDS,
+                lambda n: analyze_graph_comprehensive(1, additional_seed_ids=list(range(2, n + 2))),
+            ),
+        ]
+
+    async def _schemas(self):
         from fairsharing_mcp.app import mcp
 
-        tools = {t.name: t for t in await mcp.list_tools()}
-        return tools[tool_name].inputSchema["properties"][param]["maxItems"]
+        return {t.name: t.inputSchema for t in await mcp.list_tools()}
 
-    async def test_compare_multiple_records_limit(self):
-        self.assertEqual(
-            await self._max_items("fairsharing_compare_multiple_records", "record_ids"), 10
+    @staticmethod
+    def _max_items(prop: dict):
+        if "maxItems" in prop:
+            return prop["maxItems"]
+        for alt in prop.get("anyOf", []):  # optional list -> anyOf[list, null]
+            if "maxItems" in alt:
+                return alt["maxItems"]
+        return None
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_schema_equals_code_limit(self, mock_get_client):
+        # The over-limit call must be rejected before any API request.
+        mock_client = AsyncMock()
+        mock_client.query.side_effect = AssertionError("over-limit call reached the API")
+        mock_get_client.return_value = mock_client
+        schemas = await self._schemas()
+        for tool, param, limit, call in self._cases():
+            with self.subTest(tool=tool, param=param):
+                prop = schemas[tool]["properties"][param]
+                self.assertEqual(self._max_items(prop), limit)
+                self.assertIn(f"at most {limit}", await call(limit + 1))
+
+    def test_server_instructions_quote_batch_limit(self):
+        from fairsharing_mcp import constants
+        from fairsharing_mcp.app import FAIRSHARING_INSTRUCTIONS
+
+        self.assertIn(f"up to {constants.MAX_BATCH_RECORDS}", FAIRSHARING_INSTRUCTIONS)
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_country_product_cap(self, mock_get_client):
+        from fairsharing_mcp import constants as k
+
+        mock_client = AsyncMock()
+        mock_client.query.side_effect = AssertionError("over-limit call reached the API")
+        mock_get_client.return_value = mock_client
+        n = k.MAX_COUNTRY_POLICY_FETCHES // k.MAX_POLICIES_PER_COUNTRY + 1
+        out = await compare_policies_by_country(
+            [f"c{i}" for i in range(n)], max_per_country=k.MAX_POLICIES_PER_COUNTRY
         )
-        self.assertIn("at most 10", await compare_multiple_records(list(range(1, 12))))
-
-    async def test_get_records_batch_limit(self):
-        self.assertEqual(await self._max_items("fairsharing_get_records_batch", "record_ids"), 20)
-        self.assertIn("at most 20", await get_records_batch(list(range(1, 22))))
+        self.assertIn(f"limit of {k.MAX_COUNTRY_POLICY_FETCHES}", out)
+        schema = (await self._schemas())["fairsharing_compare_policies_by_country"]
+        self.assertEqual(
+            schema["properties"]["max_per_country"]["maximum"], k.MAX_POLICIES_PER_COUNTRY
+        )
 
 
 if __name__ == "__main__":

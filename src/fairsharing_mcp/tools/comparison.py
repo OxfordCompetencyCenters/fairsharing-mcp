@@ -10,6 +10,13 @@ from pydantic import Field
 
 from fairsharing_mcp import app, helpers
 from fairsharing_mcp.client import FAIRsharingError
+from fairsharing_mcp.constants import (
+    MAX_COMPARE_RECORDS,
+    MAX_COMPARE_SUBJECTS,
+    MAX_COMPLIANT_DATABASES,
+    MAX_COMPLIANT_POLICIES,
+    MAX_DMP_DATABASES,
+)
 from fairsharing_mcp.formatters import (
     build_fairsharing_url,
     compute_fair_score_detailed,
@@ -250,8 +257,12 @@ async def compare_records(
 )
 async def compare_multiple_records(
     record_ids: Annotated[
-        # Must match the in-code limit below; this said 50 while the code rejected >10.
-        list[int], Field(min_length=2, max_length=10, description="List of 2-10 record IDs")
+        list[int],
+        Field(
+            min_length=2,
+            max_length=MAX_COMPARE_RECORDS,
+            description=f"List of 2-{MAX_COMPARE_RECORDS} record IDs",
+        ),
     ],
     output_format: Annotated[
         str,
@@ -262,14 +273,14 @@ async def compare_multiple_records(
         ),
     ] = "markdown",
 ) -> str:
-    """Compare 2-10 FAIRsharing records side by side.
+    """Compare FAIRsharing records side by side.
 
     Generalizes compare_records to support N-way comparison. Fetches all records,
     builds an attribute matrix, and computes shared/unique attributes plus pairwise
     Jaccard overlap scores.
 
     Args:
-        record_ids: List of 2-10 record IDs to compare
+        record_ids: Record IDs to compare (maximum given in the parameter schema)
         output_format: "markdown" (default) or "json"
 
     Returns:
@@ -279,8 +290,8 @@ async def compare_multiple_records(
 
     if len(record_ids) < 2:
         return "Please provide at least 2 record IDs to compare."
-    if len(record_ids) > 10:
-        return "Please provide at most 10 record IDs to compare."
+    if len(record_ids) > MAX_COMPARE_RECORDS:
+        return f"Please provide at most {MAX_COMPARE_RECORDS} record IDs to compare."
 
     try:
         records = []
@@ -519,7 +530,14 @@ async def compare_multiple_records(
     ),
 )
 async def compare_subject_landscapes(
-    subjects: Annotated[list[str], Field(min_length=1, description="Subject names to compare")],
+    subjects: Annotated[
+        list[str],
+        Field(
+            min_length=2,
+            max_length=MAX_COMPARE_SUBJECTS,
+            description=f"2-{MAX_COMPARE_SUBJECTS} subject names to compare",
+        ),
+    ],
     include_deprecated: Annotated[
         bool, Field(default=False, description="Include deprecated records")
     ] = False,
@@ -540,7 +558,7 @@ async def compare_subject_landscapes(
     multiple times.
 
     Args:
-        subjects: List of 2-8 subject names to compare (e.g., ["Genomics", "Proteomics", "Metabolomics"])
+        subjects: Subject names to compare (e.g., ["Genomics", "Proteomics", "Metabolomics"])
         include_deprecated: Include deprecated records (default: False)
         output_format: "markdown" (default) or "json"
 
@@ -551,8 +569,8 @@ async def compare_subject_landscapes(
 
     if len(subjects) < 2:
         return "Please provide at least 2 subjects to compare."
-    if len(subjects) > 8:
-        return "Please provide at most 8 subjects to compare."
+    if len(subjects) > MAX_COMPARE_SUBJECTS:
+        return f"Please provide at most {MAX_COMPARE_SUBJECTS} subjects to compare."
 
     try:
         registries = ["Standard", "Database", "Policy", "Collection"]
@@ -1155,11 +1173,21 @@ async def compare_collections(
 )
 async def find_compliant_standards(
     policy_ids: Annotated[
-        list[int], Field(min_length=2, max_length=5, description="List of policy record IDs")
+        list[int],
+        Field(
+            min_length=2,
+            max_length=MAX_COMPLIANT_POLICIES,
+            description=f"List of 2-{MAX_COMPLIANT_POLICIES} policy record IDs",
+        ),
     ],
     database_ids: Annotated[
         list[int] | None,
-        Field(default=None, min_length=1, max_length=20, description="List of database record IDs"),
+        Field(
+            default=None,
+            min_length=1,
+            max_length=MAX_COMPLIANT_DATABASES,
+            description=f"Optional list of 1-{MAX_COMPLIANT_DATABASES} database record IDs",
+        ),
     ] = None,
     output_format: Annotated[
         str,
@@ -1182,8 +1210,8 @@ async def find_compliant_standards(
     required standards.
 
     Args:
-        policy_ids: List of 2-10 policy record IDs
-        database_ids: Optional list of 1-10 database record IDs to check implementation
+        policy_ids: Policy record IDs (maximum given in the parameter schema)
+        database_ids: Optional database record IDs to check implementation
         output_format: "markdown" (default) or "json"
 
     Returns:
@@ -1193,10 +1221,10 @@ async def find_compliant_standards(
 
     if len(policy_ids) < 2:
         return "Please provide at least 2 policy IDs."
-    if len(policy_ids) > 10:
-        return "Please provide at most 10 policy IDs."
-    if database_ids and len(database_ids) > 10:
-        return "Please provide at most 10 database IDs."
+    if len(policy_ids) > MAX_COMPLIANT_POLICIES:
+        return f"Please provide at most {MAX_COMPLIANT_POLICIES} policy IDs."
+    if database_ids and len(database_ids) > MAX_COMPLIANT_DATABASES:
+        return f"Please provide at most {MAX_COMPLIANT_DATABASES} database IDs."
 
     try:
         # Step 1: For each policy, extract recommended standards
@@ -1453,7 +1481,11 @@ async def assess_dmp_compliance(
     policy_id: Annotated[int, Field(ge=1, description="Policy record ID")],
     database_ids: Annotated[
         list[int],
-        Field(min_length=1, max_length=20, description="List of database record IDs"),
+        Field(
+            min_length=1,
+            max_length=MAX_DMP_DATABASES,
+            description=f"List of 1-{MAX_DMP_DATABASES} database record IDs",
+        ),
     ],
     output_format: Annotated[
         str,
@@ -1464,7 +1496,7 @@ async def assess_dmp_compliance(
         ),
     ] = "markdown",
 ) -> str:
-    """Generate a complete DMP compliance plan for one policy against 1-5 databases.
+    """Generate a complete DMP compliance plan for one policy against several databases.
 
     Combines policy mandate details, standards compliance checking, FAIR quality
     assessment, and gap analysis into a single actionable report. This is the
@@ -1474,7 +1506,7 @@ async def assess_dmp_compliance(
 
     Args:
         policy_id: The FAIRsharing policy record ID
-        database_ids: List of 1-5 database record IDs to assess
+        database_ids: Database record IDs to assess (maximum given in the parameter schema)
         output_format: "markdown" (default) or "json"
 
     Returns:
@@ -1483,8 +1515,8 @@ async def assess_dmp_compliance(
     """
     if not database_ids or len(database_ids) < 1:
         return "Please provide at least 1 database record ID."
-    if len(database_ids) > 5:
-        return "Please provide at most 5 database record IDs."
+    if len(database_ids) > MAX_DMP_DATABASES:
+        return f"Please provide at most {MAX_DMP_DATABASES} database record IDs."
 
     client = app.get_client()
 

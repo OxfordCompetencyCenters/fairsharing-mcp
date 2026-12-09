@@ -159,7 +159,7 @@ All tools are prefixed with `fairsharing_` and support both `markdown` (default)
 | `fairsharing_get_record_graph` | Get a record's relationship graph |
 | `fairsharing_get_record_types` | List all record types |
 | `fairsharing_filter_records_by_date` | Find records by creation/update year range |
-| `fairsharing_get_records_batch` | Bulk fetch 2-20 records by ID list, with maintainer counts and IDs |
+| `fairsharing_get_records_batch` | Bulk fetch 2-60 records by ID list, with maintainer counts and IDs |
 | `fairsharing_find_referencing_records` | Reverse-lookup records that reference a given record |
 | `fairsharing_resolve_identifier` | Resolve a FAIRsharing DOI, URL, or abbreviation to a record ID |
 
@@ -208,7 +208,7 @@ All tools are prefixed with `fairsharing_` and support both `markdown` (default)
 |------|-------------|
 | `fairsharing_assess_database_indicators` | Search databases filtered by FAIR indicators |
 | `fairsharing_get_database_quality_profile` | Detailed FAIR quality profile for a database |
-| `fairsharing_compare_databases_quality` | Side-by-side quality comparison |
+| `fairsharing_compare_databases_quality` | Side-by-side quality comparison of 2-90 databases |
 | `fairsharing_rank_databases_by_quality` | Rank databases by FAIR score |
 | `fairsharing_get_unified_quality_score` | Normalized 0-100 quality score (any record type) |
 | `fairsharing_compare_unified_quality` | Compare quality across mixed record types |
@@ -221,10 +221,10 @@ All tools are prefixed with `fairsharing_` and support both `markdown` (default)
 | `fairsharing_get_policy_details` | Get policy details with mandates |
 | `fairsharing_get_policy_quality_profile` | Quality scorecard for a policy |
 | `fairsharing_analyze_policy_mandates` | Analyze mandates across policies |
-| `fairsharing_compare_policies_by_country` | Compare policies between countries |
+| `fairsharing_compare_policies_by_country` | Compare policies between 2-30 countries (countries × max_per_country ≤ 150) |
 | `fairsharing_trace_policy_impact` | Trace standards/databases linked to a policy |
 | `fairsharing_find_policy_gaps` | Find gaps in policy coverage for a subject |
-| `fairsharing_detect_policy_conflicts` | Detect conflicts between 2-5 policies |
+| `fairsharing_detect_policy_conflicts` | Detect conflicts between 2-55 policies |
 
 ### Graph Structure (7 tools)
 
@@ -263,13 +263,13 @@ Advanced algorithms operating on a record's local neighborhood graph. Pure Pytho
 | Tool | Description |
 |------|-------------|
 | `fairsharing_compare_records` | Side-by-side comparison of two records |
-| `fairsharing_compare_multiple_records` | Compare 2-10 records at once |
-| `fairsharing_compare_subject_landscapes` | Compare record distributions across subjects |
+| `fairsharing_compare_multiple_records` | Compare 2-35 records at once |
+| `fairsharing_compare_subject_landscapes` | Compare record distributions across 2-75 subjects |
 | `fairsharing_compare_collections` | Compare two collections |
 | `fairsharing_check_policy_database_compliance` | Check if a database complies with a policy |
 | `fairsharing_analyze_deprecation_impact` | Analyze impact of deprecating a record |
-| `fairsharing_find_compliant_standards` | Find standards satisfying multiple policies |
-| `fairsharing_assess_dmp_compliance` | Full DMP compliance assessment |
+| `fairsharing_find_compliant_standards` | Find standards satisfying 2-75 policies, optionally checked against up to 75 databases |
+| `fairsharing_assess_dmp_compliance` | Full DMP compliance assessment against 1-75 databases |
 | `fairsharing_analyze_transitive_impact` | Multi-hop BFS impact analysis |
 
 ### Discovery & Utilities (14 tools)
@@ -365,7 +365,7 @@ pytest` adds it for the run. `FAIRSHARING_API_KEY` must be set to some value (a 
 the client. No test makes a real API call.
 
 ```bash
-# Run all tests (expected: 349 passed)
+# Run all tests (expected: 350 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Run specific tests

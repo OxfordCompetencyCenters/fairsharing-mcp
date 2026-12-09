@@ -425,7 +425,7 @@ All 97 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 | 5 | `advanced_filter_records` | query, registry, record_type, status, subjects, domains, taxonomies, user_defined_tags, is_recommended, is_approved, is_maintained, has_publication, is_implemented, uses_persistent_identifier, has_preservation_policy, has_resource_sustainability, data_access, data_curation, data_deposition_condition, citation_to_publications, data_contact_info, data_versioning, recommends_database, recommends_standard, page, per_page, output_format | All `multiTagFilter` parameters exposed |
 | 6 | `search_by_doi` | doi, output_format | DOI lookup with URL normalization (handles doi.org URLs and fairsharing.org URLs) |
 
-### 5.2 Record Tools — `records.py` (1,421 lines, 8 tools)
+### 5.2 Record Tools — `records.py` (1,430 lines, 8 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
@@ -434,7 +434,7 @@ All 97 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 | 9 | `get_record_graph` | record_id, summary_mode, output_format | Parse and analyze record's knowledge graph |
 | 10 | `get_record_types` | bypass_cache, output_format | List all record types per registry |
 | 11 | `filter_records_by_date` | query, min_year, max_year, registry, limit, use_updated_at, max_scan, output_format | Client-side date filtering with configurable scan depth |
-| 12 | `get_records_batch` | record_ids (2–20), output_format | Bulk fetch multiple records by ID, with `maintainer_count` / `maintainer_ids` per record |
+| 12 | `get_records_batch` | record_ids (2–60), output_format | Bulk fetch multiple records by ID, with `maintainer_count` / `maintainer_ids` per record |
 | 13 | `find_referencing_records` | record_id, relationship, registry, output_format | Reverse lookup: who references this record? |
 | 14 | `resolve_identifier` | identifier, output_format | Resolve a FAIRsharing DOI, URL, or abbreviation to a record ID and canonical URL |
 
@@ -478,31 +478,31 @@ All 97 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 | 38 | `find_endorsed_but_unadopted` | subjects, output_format | Standards recommended by policies but not implemented by databases |
 | 37–39 | *(3 additional tools)* | | Standard trends and analysis |
 
-### 5.6 Quality Tools — `quality.py` (1,392 lines, 7 tools)
+### 5.6 Quality Tools — `quality.py` (1,407 lines, 7 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
 | 39 | `assess_database_indicators` | query, subjects, domains, data_access, data_curation, ..., output_format | Find databases matching specific FAIR indicator criteria |
 | 40 | `get_database_quality_profile` | record_id, output_format | Individual database FAIR indicator scorecard |
-| 41 | `compare_databases_quality` | record_ids, output_format | Side-by-side FAIR score comparison |
+| 41 | `compare_databases_quality` | record_ids (2–90), output_format | Side-by-side FAIR score comparison |
 | 42 | `rank_databases_by_quality` | subjects, domains, countries, max_results, output_format | Ranked databases by FAIR quality score |
 | 43 | `get_unified_quality_score` | record_id, output_format | Any record type → normalized 0–100 score |
-| 44 | `compare_unified_quality` | record_ids (2–10), output_format | Cross-registry quality comparison on unified 0–100 scale |
+| 44 | `compare_unified_quality` | record_ids (2–100), output_format | Cross-registry quality comparison on unified 0–100 scale |
 | 45 | `get_comprehensive_quality_profile` | record_id, output_format | Domain-specific comprehensive scoring with weighted components |
 
 *Private helper:* `_compute_quality_for_record(record_id)` — dispatches to the appropriate registry scorer, normalizes to 0–100. Lives in `quality.py` (not `helpers.py`) to avoid circular import.
 
-### 5.7 Policy Tools — `policies.py` (1,751 lines, 7 tools)
+### 5.7 Policy Tools — `policies.py` (1,784 lines, 7 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
 | 46 | `get_policy_details` | record_id, output_format | Full policy with mandate extraction |
-| 47 | `compare_policies_by_country` | countries, policy_type, subject, max_per_country, output_format | Cross-country policy comparison with mandate aggregation |
+| 47 | `compare_policies_by_country` | countries (2–30), policy_type, subject, max_per_country (1–50; countries × max_per_country ≤ 150), output_format | Cross-country policy comparison with mandate aggregation |
 | 48 | `analyze_policy_mandates` | countries, subject, policy_type, max_policies, output_format | Mandate level distribution across filtered policy set |
 | 49 | `trace_policy_impact` | policy_id, output_format | Transitive impact: policy → standards → databases |
 | 50 | `find_policy_gaps` | policy_ids, output_format | Identify missing mandate coverage areas |
 | 51 | `get_policy_quality_profile` | record_id, output_format | Policy quality scoring (0–10) with component breakdown |
-| 52 | `detect_policy_conflicts` | policy_ids (2–5), output_format | Compare policies across 11 mandate/coverage/timing fields with severity ratings |
+| 52 | `detect_policy_conflicts` | policy_ids (2–55), output_format | Compare policies across 11 mandate/coverage/timing fields with severity ratings |
 
 ### 5.8 Graph Tools — `graph.py` (1,194 lines, 7 tools)
 
@@ -516,7 +516,7 @@ All 97 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 | 58 | `trace_influence_chain` | record_id, max_depth, output_format | BFS relationship traversal tracking chains by depth |
 | 59 | `detect_circular_dependencies` | record_id, output_format | Cycle detection in the relationship graph |
 
-### 5.9 Graph Analysis Tools — `graph_analysis.py` (3,027 lines, 13 tools)
+### 5.9 Graph Analysis Tools — `graph_analysis.py` (3,039 lines, 13 tools)
 
 *See [Section 6: Graph Analysis Engine](#6-graph-analysis-engine) for detailed algorithm documentation.*
 
@@ -531,23 +531,23 @@ All 97 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 | 66 | `find_dependency_clusters` | record_id, output_format | Tarjan's SCC | Strongly connected components |
 | 67 | `find_cross_graph_path` | record_id_a, record_id_b, output_format | Merge + Dijkstra | Paths across two neighborhoods |
 | 68 | `analyze_path_criticality` | record_id_1, record_id_2, output_format | Dijkstra + Brandes | Critical node identification |
-| 69 | `analyze_graph_comprehensive` | record_id, additional_seed_ids, output_format | Combined | PageRank + communities + centrality in one call |
+| 69 | `analyze_graph_comprehensive` | record_id, additional_seed_ids (≤50), output_format | Combined | PageRank + communities + centrality in one call |
 | 70 | `find_path_across_graphs` | record_ids, output_format | Multi-merge + Dijkstra | Paths across N neighborhoods |
 | 71 | `explore_expanded_graph` | record_id, depth (1–3), max_seeds, output_format | Multi-hop BFS + merge | Progressive graph expansion |
 | 72 | `build_topic_graph` | subject, registry, max_seeds, output_format | Search + merge + analyze | Topic-level aggregate graph |
 
-### 5.10 Comparison Tools — `comparison.py` (2,029 lines, 9 tools)
+### 5.10 Comparison Tools — `comparison.py` (2,062 lines, 9 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
 | 73 | `compare_records` | record_id_1, record_id_2, output_format | Side-by-side: shared/unique subjects, domains, taxonomies, orgs |
-| 74 | `compare_multiple_records` | record_ids (2–10), output_format | Multi-record comparison matrix |
-| 75 | `compare_subject_landscapes` | subjects, include_deprecated, output_format | Registry distribution comparison across subjects |
+| 74 | `compare_multiple_records` | record_ids (2–35), output_format | Multi-record comparison matrix |
+| 75 | `compare_subject_landscapes` | subjects (2–75), include_deprecated, output_format | Registry distribution comparison across subjects |
 | 76 | `analyze_deprecation_impact` | record_id, output_format | Downstream impact of deprecation |
 | 77 | `check_policy_database_compliance` | policy_id, database_ids, output_format | Standards compliance per database |
 | 78 | `compare_collections` | collection_ids, output_format | Collection content overlap (Jaccard similarity) |
-| 79 | `find_compliant_standards` | policy_ids, database_ids, output_format | Multi-policy multi-database standards intersection |
-| 80 | `assess_dmp_compliance` | policy_id, database_ids, output_format | Full DMP compliance workflow with gap analysis and recommendations |
+| 79 | `find_compliant_standards` | policy_ids (2–75), database_ids (≤75), output_format | Multi-policy multi-database standards intersection |
+| 80 | `assess_dmp_compliance` | policy_id, database_ids (1–75), output_format | Full DMP compliance workflow with gap analysis and recommendations |
 | 81 | `analyze_transitive_impact` | record_id, max_depth (1–5), output_format | Multi-hop BFS impact analysis (capped at 100 API calls) |
 | 83–85 | *(3 additional tools)* | | Cross-record analysis |
 
@@ -841,7 +841,7 @@ async def some_tool(record_id: int, output_format: str = "markdown") -> str:
 | Test file | `tests/test_server.py` |
 | Shared fixtures | `tests/conftest.py` |
 | Test class | `TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase)` |
-| Total tests | 349 |
+| Total tests | 350 |
 | Test runner | pytest (not a declared dependency — see 10.6) |
 | CI | GitHub CodeQL default setup only; the test suite is **not** run in CI |
 
@@ -904,6 +904,20 @@ self.assertIn("60.0%", result)          # Score computation
 
 This approach tolerates layout changes while catching logic regressions.
 
+### 10.5a List-parameter limits
+
+Every list-parameter limit lives in `constants.py` (`MAX_*`) and is used for both the
+published schema (`maxItems` / `maximum`, which MCP clients enforce) and the in-code
+check. `TestListLimitSchemaMatchesCode` fails if they diverge. Before this, several
+schemas advertised more than the code accepted (e.g. 50 vs 10), and two silently cut
+input short (graph seeds to 10, `max_per_country` to 25).
+
+Values are the largest that fit two budgets, measured against the live API (Dec 2026,
+5 req/s, cache off): **≤ ~60 s per call** (half the 120 s tool timeout in `clients/`) and
+**≤ ~60,000 characters** in the larger output format (under the 25,000-token MCP output
+cap). At the limits, measured: 15–50 s, ≤ 17,100 tokens (o200k proxy). The rationale per
+tool is in the comment above the constants. Re-measure before raising any limit.
+
 ### 10.6 Running Tests
 
 pytest is **not** declared in `pyproject.toml` or `requirements.txt`, so the project
@@ -921,7 +935,7 @@ calls `load_dotenv()`); in a fresh clone or CI use `FAIRSHARING_API_KEY=dummy`. 
 makes a real network call.
 
 ```bash
-# Full suite (expected: 349 passed)
+# Full suite (expected: 350 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Single test
@@ -1070,27 +1084,27 @@ fairsharing-mcp/
 │       ├── config.py                 # Environment-based configuration (100 lines)
 │       ├── validation.py             # Input validation utilities (68 lines)
 │       ├── queries.py                # 27 GraphQL query constants (437 lines)
-│       ├── constants.py              # Weights, thresholds, validation sets (245 lines)
+│       ├── constants.py              # Weights, thresholds, validation sets (286 lines)
 │       ├── formatters.py             # Output formatting + scoring (1,255 lines)
 │       ├── helpers.py                # Fallback fetchers, mandate extraction (256 lines)
 │       ├── graph_utils.py            # ParsedGraph, merge, thread offloading (278 lines)
 │       └── tools/
 │           ├── __init__.py           # Imports all 12 modules (16 lines)
 │           ├── search.py             # 6 tools — Search, DOI lookup (1,459 lines)
-│           ├── records.py            # 8 tools — Record detail, batch fetch, resolve (1,421 lines)
+│           ├── records.py            # 8 tools — Record detail, batch fetch, resolve (1,430 lines)
 │           ├── taxonomy.py           # 11 tools — Subjects, domains, species (1,004 lines)
 │           ├── organisations.py      # 6 tools — Orgs, countries, regions (791 lines)
 │           ├── standards.py          # 7 tools — Maturity, adoption, emerging (1,936 lines)
-│           ├── quality.py            # 7 tools — FAIR indicators, unified scoring (1,392 lines)
-│           ├── policies.py           # 7 tools — Mandates, compliance, conflicts (1,751 lines)
+│           ├── quality.py            # 7 tools — FAIR indicators, unified scoring (1,407 lines)
+│           ├── policies.py           # 7 tools — Mandates, compliance, conflicts (1,784 lines)
 │           ├── graph.py              # 7 tools — Ecosystem, connections, chains (1,194 lines)
-│           ├── graph_analysis.py     # 13 tools — PageRank, communities, paths (3,027 lines)
-│           ├── comparison.py         # 9 tools — DMP compliance, impact (2,029 lines)
+│           ├── graph_analysis.py     # 13 tools — PageRank, communities, paths (3,039 lines)
+│           ├── comparison.py         # 9 tools — DMP compliance, impact (2,062 lines)
 │           ├── discovery.py          # 14 tools — Workflows, health, orphans (2,374 lines)
 │           └── curator.py            # 2 tools — Metadata auditing (367 lines)
 ├── tests/
 │   ├── conftest.py                   # Shared fixtures
-│   └── test_server.py               # 349 tests
+│   └── test_server.py               # 350 tests
 ├── clients/                          # Optional chat UI + client library
 │   ├── app.py                        # Streamlit chat interface
 │   ├── base.py                       # AbstractProvider
@@ -1115,7 +1129,7 @@ fairsharing-mcp/
 
 | Decision | Rationale | Trade-off |
 |----------|-----------|-----------|
-| **Single-file test suite** | Simple mocking pattern, single patch target | 9,164 lines in one file; harder to navigate |
+| **Single-file test suite** | Simple mocking pattern, single patch target | 9,308 lines in one file; harder to navigate |
 | **No networkx dependency** | Zero external deps for graph algorithms; full control over weights | More code to maintain; limited to implemented algorithms |
 | **Client-side date filtering** | API lacks date filter support | Requires scanning up to 50,000 records; higher API usage |
 | **Flat list from multiTagFilter** | API design (not our choice) | Must handle differently from paginated search responses |
@@ -1152,4 +1166,4 @@ All scoring weights are **heuristic, not empirically calibrated**. Output includ
 
 ---
 
-*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 97 tools, 349 tests, 27 GraphQL query constants.*
+*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 97 tools, 350 tests, 27 GraphQL query constants.*

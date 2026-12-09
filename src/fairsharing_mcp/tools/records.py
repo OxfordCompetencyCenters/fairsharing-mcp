@@ -11,6 +11,9 @@ from pydantic import Field
 
 from fairsharing_mcp import app, config
 from fairsharing_mcp.client import FAIRsharingError
+from fairsharing_mcp.constants import (
+    MAX_BATCH_RECORDS,
+)
 from fairsharing_mcp.formatters import (
     LIST_ASSOCIATIONS_REMEDY,
     build_fairsharing_url,
@@ -1013,7 +1016,12 @@ async def filter_records_by_date(
 )
 async def get_records_batch(
     record_ids: Annotated[
-        list[int], Field(min_length=2, max_length=20, description="List of 2-20 record IDs")
+        list[int],
+        Field(
+            min_length=2,
+            max_length=MAX_BATCH_RECORDS,
+            description=f"List of 2-{MAX_BATCH_RECORDS} record IDs",
+        ),
     ],
     output_format: Annotated[
         str,
@@ -1026,14 +1034,15 @@ async def get_records_batch(
 ) -> str:
     """Fetch multiple records by ID in a single call.
 
-    Retrieves 2-20 records in parallel (chunked to avoid rate limit bursts)
+    Retrieves records in parallel (chunked to avoid rate limit bursts)
     and returns them as a combined summary. Use this instead of calling
     get_record in a loop. Each record includes its maintainer count and
     maintainer user IDs, so this is the tool for "which of these records have
-    maintainers?" — for more than 20 records, call it repeatedly in batches of 20.
+    maintainers?" — for more records than the record_ids maximum, call it
+    repeatedly.
 
     Args:
-        record_ids: List of 2-20 FAIRsharing record IDs.
+        record_ids: FAIRsharing record IDs (maximum given in the parameter schema).
         output_format: "markdown" (default) or "json" for structured data.
 
     Returns:
@@ -1042,8 +1051,8 @@ async def get_records_batch(
     """
     if len(record_ids) < 2:
         return "Please provide at least 2 record IDs."
-    if len(record_ids) > 20:
-        return "Please provide at most 20 record IDs."
+    if len(record_ids) > MAX_BATCH_RECORDS:
+        return f"Please provide at most {MAX_BATCH_RECORDS} record IDs."
 
     client = app.get_client()
     results: list[dict | None] = []
