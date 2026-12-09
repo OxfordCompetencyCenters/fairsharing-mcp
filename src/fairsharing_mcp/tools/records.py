@@ -216,6 +216,8 @@ async def get_record(
                     "cross_references": details["cross_references"],
                     "contacts": details["contacts"],
                     "deprecation": details["deprecation"],
+                    "year_creation": details["year_creation"],
+                    "recorded_conditions": details["recorded_conditions"],
                 },
                 indent=2,
             )

@@ -9835,6 +9835,64 @@ class TestGetUsers(unittest.IsolatedAsyncioTestCase):
         self.assertIn("fairsharing_get_users", FAIRSHARING_INSTRUCTIONS)
 
 
+class TestRecordedFieldsSurfaced(unittest.TestCase):
+    """Fields that exist in the metadata blob reach the output (they were once dropped)."""
+
+    DB = {
+        "id": 1845,
+        "name": "ArrayExpress",
+        "registry": "Database",
+        "createdAt": "2014-11-04T15:23:40Z",
+        "metadata": {
+            "year_creation": 2003,
+            "data_access_for_pre_publication_review": "yes",
+            "data_access_condition": {"type": "open"},
+            "data_versioning": "no",
+            "data_preservation_policy": {"name": "Preservation", "url": "https://x.org/p"},
+        },
+    }
+    POLICY = {
+        "id": 3457,
+        "name": "Wellcome policy",
+        "registry": "Policy",
+        "metadata": {
+            "data_availability_statement": {"required": "yes", "notes": "Must include a DAS."},
+            "sharing_data": {"mandated_data_sharing": "suggested", "notes": "Share data."},
+            "data_citation": {"value": "no"},
+        },
+    }
+
+    def test_record_details_include_conditions_and_year(self):
+        from fairsharing_mcp.formatters import extract_record_details
+
+        d = extract_record_details(dict(self.DB))
+        self.assertEqual(d["year_creation"], 2003)
+        values = {c["field"]: c["value"] for c in d["recorded_conditions"]}
+        self.assertEqual(values["data_access_for_pre_publication_review"], "yes")
+        self.assertEqual(values["data_access_condition"], "open")
+        self.assertEqual(values["data_versioning"], "no")
+        self.assertEqual(values["data_preservation_policy"], "Preservation (https://x.org/p)")
+
+    def test_record_detail_markdown(self):
+        from fairsharing_mcp.formatters import format_record_detail
+
+        md = format_record_detail(dict(self.DB))
+        self.assertIn("Access for pre-publication review:** yes", md)
+        self.assertIn("Year the resource was created:** 2003", md)
+        self.assertIn("Added to FAIRsharing:** 2014-11-04", md)
+
+    def test_policy_shows_required_level_and_wording(self):
+        from fairsharing_mcp.formatters import format_policy_detail
+        from fairsharing_mcp.helpers import extract_policy_mandates
+
+        record, _ = extract_policy_mandates(json.loads(json.dumps(self.POLICY)))
+        md = format_policy_detail(record)
+        self.assertIn("| Data Availability Statement | required: yes |", md)
+        self.assertIn("Policy Wording (as recorded)", md)
+        self.assertIn("mandated data sharing: suggested", md)
+        self.assertIn("Must include a DAS.", md)
+
+
 class TestSkillLibrary(unittest.TestCase):
     """The bundled SKILL.md files are well-formed and only name real tools."""
 

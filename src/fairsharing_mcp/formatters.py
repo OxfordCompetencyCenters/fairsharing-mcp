@@ -125,6 +125,76 @@ RECORD_DETAIL_CATEGORIES: list[tuple[str, str]] = [
 ]
 
 
+# Recorded conditions of a database (metadata blob), in display order. These were fetched
+# but never output, so models concluded e.g. reviewer access was "not documented".
+RECORDED_CONDITION_FIELDS: tuple[tuple[str, str], ...] = (
+    ("data_access_condition", "Data access"),
+    ("data_deposition_condition", "Data deposition"),
+    ("data_access_for_pre_publication_review", "Access for pre-publication review"),
+    ("data_curation", "Data curation"),
+    ("data_versioning", "Data versioning"),
+    ("data_preservation_policy", "Data preservation policy"),
+    ("citation_to_related_publications", "Citation to related publications"),
+    ("data_contact_information", "Data contact information"),
+    ("resource_sustainability", "Resource sustainability"),
+)
+
+# Policy areas in the metadata blob, with their label. Each holds values such as
+# {"required": "yes"} or {"mandated_data_sharing": "suggested"} plus the policy's own
+# wording in "notes".
+POLICY_AREA_FIELDS: tuple[tuple[str, str], ...] = (
+    ("sharing_data", "Data sharing"),
+    ("sharing_metadata", "Metadata sharing"),
+    ("sharing_research_software", "Research software sharing"),
+    ("dmp_development", "Data management plan"),
+    ("data_availability_statement", "Data availability statement"),
+    ("licences_for_outputs", "Licences for outputs"),
+    ("data_citation", "Data citation"),
+    ("data_protection", "Data protection"),
+    ("data_preservation", "Data preservation"),
+    ("supported_costs", "Supported costs"),
+    ("compliance", "Compliance"),
+)
+
+
+def _condition_text(value) -> str | None:
+    """Render a metadata condition value (string, dict or list) as short text."""
+    if value is None or value == "" or value == [] or value == {}:
+        return None
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, dict):
+        for key in ("type", "value", "name"):
+            if value.get(key) not in (None, ""):
+                text = str(value[key])
+                if value.get("url"):
+                    text += f" ({value['url']})"
+                return text
+        parts = [f"{k}: {v}" for k, v in value.items() if v not in (None, "") and k != "notes"]
+        return "; ".join(parts) or None
+    if isinstance(value, list):
+        parts = [t for t in (_condition_text(v) for v in value) if t]
+        return ", ".join(parts) or None
+    return str(value)
+
+
+def extract_policy_areas(record: dict) -> list[dict]:
+    """Policy requirements exactly as recorded: values (e.g. required: yes) and notes."""
+    meta = _parse_metadata(record)
+    areas = []
+    for key, label in POLICY_AREA_FIELDS:
+        raw = meta.get(key)
+        if not isinstance(raw, dict):
+            continue
+        values = {
+            k.replace("_", " "): v for k, v in raw.items() if k != "notes" and v not in (None, "")
+        }
+        notes = raw.get("notes") or None
+        if values or notes:
+            areas.append({"field": key, "area": label, "values": values, "notes": notes})
+    return areas
+
+
 def extract_record_details(record: dict) -> dict:
     """Normalise the record details that live outside the basic fields.
 
@@ -228,6 +298,12 @@ def extract_record_details(record: dict) -> dict:
             t.get("label") for t in (record.get("userDefinedTags") or []) if t.get("label")
         ],
         "deprecation": deprecation,
+        "year_creation": meta.get("year_creation"),
+        "recorded_conditions": [
+            {"field": key, "label": label, "value": _condition_text(meta.get(key))}
+            for key, label in RECORDED_CONDITION_FIELDS
+            if _condition_text(meta.get(key)) is not None
+        ],
     }
 
 
@@ -301,6 +377,12 @@ def _render_record_details(details: dict, lines: list[str]) -> None:
             if c.get("orcid"):
                 parts.append(f"ORCID {c['orcid']}")
             lines.append(f"- {' — '.join(parts)}")
+        lines.append("")
+
+    if details.get("recorded_conditions"):
+        lines.append("## Recorded Data Conditions")
+        for c in details["recorded_conditions"]:
+            lines.append(f"- **{c['label']}:** {c['value']}")
         lines.append("")
 
     dep = details["deprecation"]
@@ -484,8 +566,11 @@ def format_record_detail(record: dict) -> str:
 
     created_at = record.get("createdAt")
     updated_at = record.get("updatedAt")
+    year_creation = _parse_metadata(record).get("year_creation")
+    if year_creation:
+        lines.append(f"- **Year the resource was created:** {year_creation}")
     if created_at:
-        lines.append(f"- **Created:** {created_at}")
+        lines.append(f"- **Added to FAIRsharing:** {created_at}")
     if updated_at:
         lines.append(f"- **Updated:** {updated_at}")
 
@@ -765,8 +850,11 @@ def format_policy_detail(record: dict) -> str:
 
     created_at = record.get("createdAt")
     updated_at = record.get("updatedAt")
+    year_creation = _parse_metadata(record).get("year_creation")
+    if year_creation:
+        lines.append(f"- **Year the resource was created:** {year_creation}")
     if created_at:
-        lines.append(f"- **Created:** {created_at}")
+        lines.append(f"- **Added to FAIRsharing:** {created_at}")
     if updated_at:
         lines.append(f"- **Updated:** {updated_at}")
 
@@ -856,8 +944,8 @@ def format_policy_detail(record: dict) -> str:
 
         # Coverage table
         lines.append("## Policy Coverage")
-        lines.append("| Area | Covered |")
-        lines.append("|------|---------|")
+        lines.append("| Area | Recorded |")
+        lines.append("|------|----------|")
         coverage_display = {
             "exceptionsToDataSharing": "Exceptions to Data Sharing",
             "dataProtection": "Data Protection",
@@ -866,11 +954,25 @@ def format_policy_detail(record: dict) -> str:
             "dataCitation": "Data Citation",
             "dataPreservation": "Data Preservation",
         }
+        # These two are recorded as {"required": ...}: say so, rather than a bare yes/no
+        # that reads as merely "covered".
+        required_fields = {"dataAvailabilityStatement", "licencesForOutputs"}
         for field, label in coverage_display.items():
             val = record.get(field)
             if val is not None:
-                lines.append(f"| {label} | {val} |")
+                shown = f"required: {val}" if field in required_fields else val
+                lines.append(f"| {label} | {shown} |")
         lines.append("")
+
+        areas_with_notes = [a for a in extract_policy_areas(record) if a["notes"]]
+        if areas_with_notes:
+            lines.append("## Policy Wording (as recorded)")
+            for a in areas_with_notes:
+                values = "; ".join(f"{k}: {v}" for k, v in a["values"].items())
+                note = a["notes"] if len(a["notes"]) <= 500 else a["notes"][:500] + "…"
+                prefix = f"**{a['area']}** ({values})" if values else f"**{a['area']}**"
+                lines.append(f"- {prefix}: {note}")
+            lines.append("")
 
         # Compliance section
         compliance_display = {
@@ -1000,8 +1102,11 @@ def format_database_quality_profile(record: dict) -> str:
 
     created_at = record.get("createdAt")
     updated_at = record.get("updatedAt")
+    year_creation = _parse_metadata(record).get("year_creation")
+    if year_creation:
+        lines.append(f"- **Year the resource was created:** {year_creation}")
     if created_at:
-        lines.append(f"- **Created:** {created_at}")
+        lines.append(f"- **Added to FAIRsharing:** {created_at}")
     if updated_at:
         lines.append(f"- **Updated:** {updated_at}")
     lines.append("")
