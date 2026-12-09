@@ -44,10 +44,10 @@ A browser-based chatbot interface is included in the `clients/` directory.
 # Required
 FAIRSHARING_API_KEY=your-api-key
 
-# Optional: choose LLM provider (default: openai_agents)
-# LLM_PROVIDER=openai_agents
+# Optional: choose LLM provider (default: openai; the only one implemented)
+# LLM_PROVIDER=openai
 # OPENAI_API_KEY=your-openai-key
-# OPENAI_MODEL=gpt-4o
+# LLM_MODEL=openai/chat-latest
 ```
 
 **Step 2 — Install client dependencies:**
@@ -71,6 +71,36 @@ The app opens at [http://localhost:8501](http://localhost:8501).
 - Copy-to-clipboard button on every assistant response
 - Session conversation logging to `logs/conversations/`
 - Clear conversation button
+
+### Deploying both together (one command, one URL)
+
+`fairsharing-serve` starts the chat UI and the remote MCP endpoint on **one port**:
+
+| Path | Serves |
+|---|---|
+| `/mcp` | MCP endpoint (streamable HTTP) for remote MCP clients |
+| everything else | Streamlit chat UI (FAIRsharing Assistant) |
+
+```bash
+uv run --with streamlit --with openai-agents fairsharing-serve   # http://localhost:8000
+```
+
+On Azure App Service the start command `startup.sh` runs this. The chat connects to the
+same process's `/mcp`, so every chat session and every external MCP client share one
+FAIRsharing client, cache and rate limit (5 req/s).
+
+`DEPLOY_MODE` selects what is served:
+
+| `DEPLOY_MODE` | Serves | Previously |
+|---|---|---|
+| `both` (default) | `/` chat UI + `/mcp` | (new) |
+| `mcp` | `/mcp` only | `MCP_TRANSPORT=streamable-http` |
+| `ui` | chat UI only, each session spawning its own stdio MCP server | the default |
+
+`PORT` (else `WEBSITES_PORT`, else 8000) sets the public port. In `both` mode Streamlit
+listens privately on `127.0.0.1:UI_INTERNAL_PORT` (default 8501). Requests reach it only
+through the built-in proxy, which refuses cross-origin WebSocket connections. If the chat
+process exits it is restarted, and `/mcp` keeps serving meanwhile.
 
 ### REPL (Command-line)
 
@@ -132,6 +162,9 @@ Add to `.vscode/settings.json`:
 | `FAIRSHARING_DISPLAY_MAX_ASSOCIATIONS` | No | Associations shown per direction in `get_record` markdown (default: 20, 0 = all) |
 | `FAIRSHARING_DISPLAY_MAX_JSON_ASSOCIATIONS` | No | Associations embedded in `get_record` JSON (default: 100, 0 = all; counts always exact) |
 | `FAIRSHARING_DISPLAY_MAX_ECOSYSTEM_GROUP` | No | Records per relationship group in `analyze_record_ecosystem` (default: 15, 0 = all) |
+| `DEPLOY_MODE` | No | `fairsharing-serve` / `startup.sh`: `both` (default), `mcp` or `ui` |
+| `PORT` | No | Public port for `fairsharing-serve` (default: `WEBSITES_PORT`, else 8000) |
+| `UI_INTERNAL_PORT` | No | Private Streamlit port in `both` mode (default: 8501) |
 
 See `.env.example` for the full list including display limits.
 
@@ -349,6 +382,7 @@ server.py -> tools/__init__.py -> tools/*.py -> app.py -> client.py -> FAIRshari
 ```
 
 - **FastMCP** framework; stdio transport by default, streamable HTTP when `MCP_TRANSPORT=streamable-http`
+- **`serve.py`** deployment launcher: chat UI at `/` and MCP at `/mcp` on one port (`DEPLOY_MODE`)
 - **Async GraphQL client** with token bucket rate limiting (5 RPS), LRU response cache (500 entries), connection pooling
 - **97 tools** across 12 domain modules with MCP annotations (`readOnlyHint`, `idempotentHint`, `openWorldHint`)
 - **Pydantic Field validation** on all tool parameters (range constraints, patterns, descriptions)
@@ -365,7 +399,7 @@ pytest` adds it for the run. `FAIRSHARING_API_KEY` must be set to some value (a 
 the client. No test makes a real API call.
 
 ```bash
-# Run all tests (expected: 350 passed)
+# Run all tests (expected: 362 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Run specific tests

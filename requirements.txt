@@ -123,6 +123,10 @@ typing-inspection==0.4.2
     #   pydantic-settings
 uvicorn==0.52.1 ; sys_platform != 'emscripten'
     # via mcp
+websockets==16.1.1 ; python_full_version < '3.11'
+    # via fairsharing-mcp
+websockets==17.4 ; python_full_version >= '3.11'
+    # via fairsharing-mcp
 
 # --- Optional client dependencies (Streamlit chat UI + REPL) ---
 # Not part of the MCP server. Installed on the Azure App Service host by startup.sh,

@@ -841,7 +841,7 @@ async def some_tool(record_id: int, output_format: str = "markdown") -> str:
 | Test file | `tests/test_server.py` |
 | Shared fixtures | `tests/conftest.py` |
 | Test class | `TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase)` |
-| Total tests | 350 |
+| Total tests | 362 |
 | Test runner | pytest (not a declared dependency — see 10.6) |
 | CI | GitHub CodeQL default setup only; the test suite is **not** run in CI |
 
@@ -935,7 +935,7 @@ calls `load_dotenv()`); in a fresh clone or CI use `FAIRSHARING_API_KEY=dummy`. 
 makes a real network call.
 
 ```bash
-# Full suite (expected: 350 passed)
+# Full suite (expected: 362 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Single test
@@ -967,6 +967,9 @@ MCP_TRANSPORT=streamable-http uv run fairsharing-mcp
 
 # Or via Python entry point
 python -m fairsharing_mcp.server
+
+# Or chat UI at / and MCP endpoint at /mcp together on one port (what Azure runs)
+uv run --with streamlit --with openai-agents fairsharing-serve
 ```
 
 ### 11.1a Streamlit Chat UI
@@ -1015,9 +1018,9 @@ clients/
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `LLM_PROVIDER` | `openai_agents` | Provider to use |
+| `LLM_PROVIDER` | `openai` | Provider to use (`openai` is the only one implemented) |
 | `OPENAI_API_KEY` | — | OpenAI API key (required for openai_agents) |
-| `OPENAI_MODEL` | `gpt-4o` | Model name |
+| `LLM_MODEL` | `openai/chat-latest` | Model id; must be served by `OPENAI_BASE_URL` (check `GET <base>/models`) |
 | `FAIRSHARING_MCP_COMMAND` | `uv` | Command to launch MCP server |
 | `FAIRSHARING_API_KEY` | — | Passed to the MCP subprocess |
 | `CONVERSATION_LOG_DIR` | `logs/conversations/` | Where to write conversation logs |
@@ -1048,12 +1051,59 @@ Deployment Center") and `.github/workflows/main_fairsharing.yml` in commit `3251
 
 - **Deployment** is configured in Azure App Service **Deployment Center** (outside this
   repository). The App Service build (Oryx) installs dependencies and runs `startup.sh`.
-- **`startup.sh`** installs `requirements.txt` and the package, then picks what to run from
-  `MCP_TRANSPORT`: `streamable-http` → the MCP server (`python -m fairsharing_mcp.server`,
-  HTTP endpoint `/mcp` on port 8000); anything else → the Streamlit chat UI on port 8000.
+- **`startup.sh`** installs `requirements.txt` and the package, then runs
+  `python -m fairsharing_mcp.serve` (see 11.3b). By default this serves **both** the chat UI
+  and the MCP endpoint from one App Service on port 8000.
 - **CI checks:** GitHub CodeQL *default setup* (configured in the repository settings, not
   a workflow file) runs on pull requests. **Nothing runs the test suite or ruff
   automatically** — run them locally before merging (see 10.6).
+
+### 11.3b Combined deployment (`fairsharing_mcp/serve.py`)
+
+One command deploys both services. `DEPLOY_MODE` (an App Service application setting)
+selects what is served:
+
+| `DEPLOY_MODE` | `/` | `/mcp` | Equivalent before this change |
+|---|---|---|---|
+| `both` (default) | chat UI | MCP endpoint | (new) |
+| `mcp` | 404 | MCP endpoint | `MCP_TRANSPORT=streamable-http` |
+| `ui` | chat UI, per-session stdio MCP server | (Streamlit page) | the default |
+
+How `both` works:
+
+- One uvicorn process listens on `PORT` (else `WEBSITES_PORT`, else 8000). An ASGI router
+  sends `/mcp` to FastMCP's streamable-HTTP app and **every other path** to a reverse proxy.
+- The proxy forwards HTTP and WebSockets to Streamlit. Streamlit runs as a supervised child
+  process on `127.0.0.1:UI_INTERNAL_PORT` (default 8501), so it is not reachable from
+  outside. If it exits, the supervisor restarts it with backoff while `/mcp` keeps serving.
+  Until it is back, `/` returns a 503 "starting" page that retries itself.
+- **The chat uses the shared `/mcp`.** The child gets `MCP_TRANSPORT=streamable-http` and
+  `MCP_SERVER_URL=http://127.0.0.1:<PORT>/mcp`. Before, each chat session spawned its own
+  stdio MCP server with its own cache and rate limit. Now all chat sessions and external MCP
+  clients share **one** client, cache and 5 req/s budget toward FAIRsharing. That is gentler
+  on FAIRsharing, but heavy concurrent use queues on the same budget.
+- **WebSocket security:** Streamlit sees every proxied connection as coming from loopback,
+  so it can no longer compare the browser's Origin with its Host itself. The proxy does
+  that check instead (honouring `X-Forwarded-Host`) and refuses cross-origin connections
+  (close code 1008). Streamlit's XSRF token and session id travel in the WebSocket
+  subprotocol list and cookies, which are forwarded unchanged.
+- DNS-rebinding protection stays **off** on `/mcp`, as in the previous HTTP deployment,
+  because Azure's front end presents several host names.
+- The launcher depends on `websockets` (bounded `<18`, matching Streamlit). It never imports
+  Streamlit or `clients/`; the UI is a separate process.
+
+**Moving the two existing App Services over.** Both currently run `startup.sh`, so a
+redeploy switches each one to `both` and **both existing URLs keep working**. Each URL then
+serves the chat at `/` and the MCP endpoint at `/mcp`. Per app:
+
+- **Chat app** (currently `MCP_TRANSPORT` unset): no setting change is needed. It gains `/mcp`.
+- **MCP app** (currently `MCP_TRANSPORT=streamable-http`): `/mcp` is unchanged. To serve the
+  chat there too it needs the chat's settings (`OPENAI_API_KEY`, `OPENAI_BASE_URL`,
+  `LLM_MODEL`) and **Web sockets = On** (Configuration → General settings). To keep it
+  MCP-only, set `DEPLOY_MODE=mcp`.
+- To consolidate on one App Service later, point the second custom domain at the first app
+  and retire the second. Nothing in this repository needs to change for that.
+- `MCP_TRANSPORT` is now ignored by `startup.sh`; only `DEPLOY_MODE` selects the mode.
 
 ### 11.3a Committed build artifacts
 
@@ -1079,6 +1129,7 @@ fairsharing-mcp/
 │   └── fairsharing_mcp/
 │       ├── __init__.py               # Package init
 │       ├── server.py                 # Entry point (25 lines)
+│       ├── serve.py                  # Deployment launcher: UI at /, MCP at /mcp (DEPLOY_MODE)
 │       ├── app.py                    # FastMCP instance + client singleton (271 lines)
 │       ├── client.py                 # GraphQL client with rate limiting, cache, retry (407 lines)
 │       ├── config.py                 # Environment-based configuration (100 lines)
@@ -1104,7 +1155,7 @@ fairsharing-mcp/
 │           └── curator.py            # 2 tools — Metadata auditing (367 lines)
 ├── tests/
 │   ├── conftest.py                   # Shared fixtures
-│   └── test_server.py               # 350 tests
+│   └── test_server.py               # 362 tests
 ├── clients/                          # Optional chat UI + client library
 │   ├── app.py                        # Streamlit chat interface
 │   ├── base.py                       # AbstractProvider
@@ -1166,4 +1217,4 @@ All scoring weights are **heuristic, not empirically calibrated**. Output includ
 
 ---
 
-*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 97 tools, 350 tests, 27 GraphQL query constants.*
+*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 97 tools, 362 tests, 27 GraphQL query constants.*

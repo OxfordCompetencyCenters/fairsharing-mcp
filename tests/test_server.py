@@ -9304,5 +9304,247 @@ class TestListLimitSchemaMatchesCode(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class TestCombinedDeployment(unittest.IsolatedAsyncioTestCase):
+    """fairsharing_mcp.serve: one command serves the chat UI at / and MCP at /mcp."""
+
+    def test_deploy_mode_default_and_validation(self):
+        from fairsharing_mcp import serve
+
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DEPLOY_MODE", None)
+            self.assertEqual(serve.get_deploy_mode(), "both")
+        for mode in ("both", "mcp", "ui", " MCP "):
+            with patch.dict(os.environ, {"DEPLOY_MODE": mode}):
+                self.assertEqual(serve.get_deploy_mode(), mode.strip().lower())
+        with patch.dict(os.environ, {"DEPLOY_MODE": "streamable-http"}):
+            with self.assertRaises(ValueError):
+                serve.get_deploy_mode()
+
+    def test_port_precedence(self):
+        from fairsharing_mcp import serve
+
+        with patch.dict(os.environ, {"PORT": "9001", "WEBSITES_PORT": "9002"}):
+            self.assertEqual(serve.get_port(), 9001)
+        with patch.dict(os.environ, {"WEBSITES_PORT": "9002"}):
+            os.environ.pop("PORT", None)
+            self.assertEqual(serve.get_port(), 9002)
+        with patch.dict(os.environ, {}):
+            os.environ.pop("PORT", None)
+            os.environ.pop("WEBSITES_PORT", None)
+            self.assertEqual(serve.get_port(), 8000)
+
+    def test_mcp_path_matching(self):
+        from fairsharing_mcp.serve import is_mcp_path
+
+        self.assertTrue(is_mcp_path("/mcp"))
+        self.assertTrue(is_mcp_path("/mcp/"))
+        self.assertFalse(is_mcp_path("/"))
+        self.assertFalse(is_mcp_path("/mcpx"))
+        self.assertFalse(is_mcp_path("/_stcore/stream"))
+
+    def test_websocket_origin_check(self):
+        from fairsharing_mcp.serve import origin_allowed
+
+        self.assertTrue(origin_allowed({"origin": "https://a.example", "host": "a.example"}))
+        self.assertTrue(origin_allowed({"host": "a.example"}))  # non-browser client
+        self.assertFalse(origin_allowed({"origin": "https://evil.example", "host": "a.example"}))
+        # Behind Azure's front end the public host arrives as X-Forwarded-Host.
+        self.assertTrue(
+            origin_allowed(
+                {
+                    "origin": "https://mcp.fairsharing.org",
+                    "host": "internal:8000",
+                    "x-forwarded-host": "mcp.fairsharing.org",
+                }
+            )
+        )
+
+    def test_ui_app_is_found_in_repo(self):
+        from fairsharing_mcp.serve import find_ui_app
+
+        path = find_ui_app()
+        self.assertIsNotNone(path)
+        self.assertEqual(path.name, "app.py")
+        self.assertEqual(path.parent.name, "clients")
+
+    async def _asgi(self, app, scope, messages=()):
+        """Drive an ASGI app; return the messages it sent."""
+        inbox = list(messages) or [{"type": "http.request", "body": b"", "more_body": False}]
+        sent = []
+
+        async def receive():
+            return inbox.pop(0) if inbox else {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+
+        await app(scope, receive, send)
+        return sent
+
+    async def test_router_sends_mcp_to_mcp_and_rest_to_ui(self):
+        from fairsharing_mcp.serve import CombinedApp
+
+        calls = []
+
+        def fake(name):
+            async def app(scope, receive, send):
+                calls.append((name, scope["path"]))
+
+            return app
+
+        router = CombinedApp(fake("mcp"), fake("ui"))
+        for path in ("/mcp", "/", "/_stcore/health", "/static/app.js"):
+            await self._asgi(router, {"type": "http", "path": path})
+        await self._asgi(router, {"type": "websocket", "path": "/_stcore/stream"})
+        self.assertEqual(
+            calls,
+            [
+                ("mcp", "/mcp"),
+                ("ui", "/"),
+                ("ui", "/_stcore/health"),
+                ("ui", "/static/app.js"),
+                ("ui", "/_stcore/stream"),
+            ],
+        )
+
+    async def test_lifespan_runs_mcp_lifespan_and_supervisor(self):
+        import contextlib
+
+        from fairsharing_mcp.serve import CombinedApp
+
+        events = []
+
+        @contextlib.asynccontextmanager
+        async def lifespan(app):
+            events.append("mcp-start")
+            yield
+            events.append("mcp-stop")
+
+        mcp_app = MagicMock()
+        mcp_app.router.lifespan_context = lifespan
+        supervisor = MagicMock()
+        supervisor.start = lambda: events.append("ui-start")
+        supervisor.stop = AsyncMock(side_effect=lambda: events.append("ui-stop"))
+
+        sent = await self._asgi(
+            CombinedApp(mcp_app, MagicMock(spec=[]), supervisor),
+            {"type": "lifespan"},
+            [{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}],
+        )
+        self.assertEqual(
+            [m["type"] for m in sent], ["lifespan.startup.complete", "lifespan.shutdown.complete"]
+        )
+        self.assertEqual(events, ["mcp-start", "ui-start", "ui-stop", "mcp-stop"])
+
+    async def test_proxy_forwards_request_and_strips_hop_by_hop(self):
+        import httpx
+
+        from fairsharing_mcp.serve import StreamlitProxy
+
+        seen = {}
+
+        def handler(request):
+            seen["url"] = str(request.url)
+            seen["headers"] = dict(request.headers)
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html", "connection": "close"},
+                content=b"<p>ui</p>",
+            )
+
+        class Body(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b"<p>"
+                yield b"ui</p>"
+
+        class StreamingTransport(httpx.AsyncBaseTransport):
+            # A real upstream response is an unread stream. httpx.MockTransport and
+            # Response(content=bytes) pre-read the body, which raw streaming cannot replay.
+            async def handle_async_request(self, request):
+                response = handler(request)
+                return httpx.Response(response.status_code, headers=response.headers, stream=Body())
+
+        proxy = StreamlitProxy(
+            "http://127.0.0.1:8501", client=httpx.AsyncClient(transport=StreamingTransport())
+        )
+        sent = await self._asgi(
+            proxy,
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/_stcore/health",
+                "raw_path": b"/_stcore/health",
+                "query_string": b"a=1",
+                "scheme": "https",
+                "client": ("203.0.113.5", 1234),
+                "headers": [(b"host", b"mcp.fairsharing.org"), (b"connection", b"keep-alive")],
+            },
+        )
+        await proxy.aclose()
+        self.assertEqual(seen["url"], "http://127.0.0.1:8501/_stcore/health?a=1")
+        self.assertEqual(seen["headers"]["x-forwarded-for"], "203.0.113.5")
+        self.assertEqual(seen["headers"]["x-forwarded-proto"], "https")
+        self.assertEqual(sent[0]["status"], 200)
+        names = [k for k, _ in sent[0]["headers"]]
+        self.assertIn(b"content-type", names)
+        self.assertNotIn(b"connection", names)
+        self.assertEqual(b"".join(m.get("body", b"") for m in sent[1:]), b"<p>ui</p>")
+
+    async def test_proxy_returns_503_when_ui_down(self):
+        import httpx
+
+        from fairsharing_mcp.serve import StreamlitProxy
+
+        def handler(request):
+            raise httpx.ConnectError("refused")
+
+        proxy = StreamlitProxy(
+            "http://127.0.0.1:8501",
+            client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        )
+        sent = await self._asgi(
+            proxy, {"type": "http", "method": "GET", "path": "/", "headers": []}
+        )
+        await proxy.aclose()
+        self.assertEqual(sent[0]["status"], 503)
+        self.assertIn(b"/mcp", sent[1]["body"])
+
+    async def test_cross_origin_websocket_is_refused_before_upstream(self):
+        from fairsharing_mcp.serve import StreamlitProxy
+
+        sent = await self._asgi(
+            StreamlitProxy("http://127.0.0.1:1"),  # nothing listens: must not be contacted
+            {
+                "type": "websocket",
+                "path": "/_stcore/stream",
+                "headers": [(b"origin", b"https://evil.example"), (b"host", b"a.example")],
+            },
+            [{"type": "websocket.connect"}],
+        )
+        self.assertEqual(sent, [{"type": "websocket.close", "code": 1008}])
+
+    def test_combined_app_points_chat_at_shared_mcp(self):
+        from fairsharing_mcp import serve
+        from fairsharing_mcp.app import mcp
+
+        with patch.dict(os.environ, {"DEPLOY_MODE": "both"}):
+            app = serve.build_combined_app(port=8123, ui_port=8124)
+        self.assertIsNotNone(app.supervisor)
+        env = app.supervisor.env
+        self.assertEqual(env["MCP_TRANSPORT"], "streamable-http")
+        self.assertEqual(env["MCP_SERVER_URL"], "http://127.0.0.1:8123/mcp")
+        self.assertNotIn("DEPLOY_MODE", env)
+        cmd = app.supervisor.command
+        self.assertIn("streamlit", cmd)
+        self.assertEqual(cmd[cmd.index("--server.address") + 1], "127.0.0.1")
+        self.assertEqual(cmd[cmd.index("--server.port") + 1], "8124")
+        self.assertFalse(mcp.settings.transport_security.enable_dns_rebinding_protection)
+
+    def test_startup_script_uses_combined_launcher(self):
+        script = (pathlib.Path(__file__).resolve().parents[1] / "startup.sh").read_text()
+        self.assertIn("python -m fairsharing_mcp.serve", script)
+        self.assertNotIn('MCP_TRANSPORT" = ', script)
+
+
 if __name__ == "__main__":
     unittest.main()
