@@ -32,7 +32,7 @@ uv run fairsharing-mcp
 
 The server communicates over stdout/stdin (stdio transport). It is typically launched automatically by your MCP client (Claude Desktop, VS Code Copilot, etc.) — you do not need to start it manually.
 
-To run it as a remote HTTP endpoint instead, set `MCP_TRANSPORT=streamable-http`. The endpoint is `/mcp` on `FASTMCP_HOST:FASTMCP_PORT` (default `0.0.0.0:8000`).
+To run it as a remote HTTP endpoint instead, set `MCP_TRANSPORT=streamable-http`. The endpoint is `/mcp` on port `FASTMCP_PORT` (default 8000) and requires an API key (`MCP_API_KEYS`; see "Deploying both together" below).
 
 ### Streamlit Chat UI
 
@@ -96,6 +96,16 @@ FAIRsharing client, cache and rate limit (5 req/s).
 | `both` (default) | `/` chat UI + `/mcp` | (new) |
 | `mcp` | `/mcp` only | `MCP_TRANSPORT=streamable-http` |
 | `ui` | chat UI only, each session spawning its own stdio MCP server | the default |
+
+**Authentication.** `/mcp` requires an API key, sent as `X-API-Key: <key>` (or
+`Authorization: Bearer <key>`). Accepted keys come from `MCP_API_KEYS`, comma-separated so
+a key can be replaced without downtime: add the new key, update the clients, then remove the
+old one. Without a key the server **refuses every request** (401) and logs an error, so it
+is never accidentally open. Set `MCP_AUTH_DISABLED=true` only for local development. The
+chat at `/` is not password-protected; it reaches `/mcp` with a random internal key
+generated at each start.
+
+Generate a key with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
 `PORT` (else `WEBSITES_PORT`, else 8000) sets the public port. In `both` mode Streamlit
 listens privately on `127.0.0.1:UI_INTERNAL_PORT` (default 8501). Requests reach it only
@@ -165,6 +175,9 @@ Add to `.vscode/settings.json`:
 | `DEPLOY_MODE` | No | `fairsharing-serve` / `startup.sh`: `both` (default), `mcp` or `ui` |
 | `PORT` | No | Public port for `fairsharing-serve` (default: `WEBSITES_PORT`, else 8000) |
 | `UI_INTERNAL_PORT` | No | Private Streamlit port in `both` mode (default: 8501) |
+| `MCP_API_KEYS` | Yes, for `/mcp` | Comma-separated API keys accepted on `/mcp` (header `X-API-Key`). Unset = every request refused |
+| `MCP_AUTH_DISABLED` | No | `true` opens `/mcp` without a key. Local development only |
+| `MCP_API_KEY` | No | Key the chat clients send to a remote `MCP_SERVER_URL` (set automatically in `both` mode) |
 
 See `.env.example` for the full list including display limits.
 
@@ -399,7 +412,7 @@ pytest` adds it for the run. `FAIRSHARING_API_KEY` must be set to some value (a 
 the client. No test makes a real API call.
 
 ```bash
-# Run all tests (expected: 362 passed)
+# Run all tests (expected: 371 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Run specific tests

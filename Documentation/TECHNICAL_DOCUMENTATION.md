@@ -841,7 +841,7 @@ async def some_tool(record_id: int, output_format: str = "markdown") -> str:
 | Test file | `tests/test_server.py` |
 | Shared fixtures | `tests/conftest.py` |
 | Test class | `TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase)` |
-| Total tests | 362 |
+| Total tests | 371 |
 | Test runner | pytest (not a declared dependency — see 10.6) |
 | CI | GitHub CodeQL default setup only; the test suite is **not** run in CI |
 
@@ -935,7 +935,7 @@ calls `load_dotenv()`); in a fresh clone or CI use `FAIRSHARING_API_KEY=dummy`. 
 makes a real network call.
 
 ```bash
-# Full suite (expected: 362 passed)
+# Full suite (expected: 371 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Single test
@@ -1089,6 +1089,41 @@ How `both` works:
   subprotocol list and cookies, which are forwarded unchanged.
 - DNS-rebinding protection stays **off** on `/mcp`, as in the previous HTTP deployment,
   because Azure's front end presents several host names.
+
+**Authentication on `/mcp`** (every mode that serves it, including
+`MCP_TRANSPORT=streamable-http uv run fairsharing-mcp`):
+
+- A request must carry a key from `MCP_API_KEYS` in `X-API-Key: <key>` or
+  `Authorization: Bearer <key>`. Otherwise it gets **401** with a JSON message. Keys are
+  compared in constant time.
+- `MCP_API_KEYS` is comma-separated, so a key can be rotated without downtime.
+- **Fails closed:** with no key configured, every `/mcp` request is refused and an error is
+  logged at startup. `MCP_AUTH_DISABLED=true` opens it, for local development only.
+- The chat at `/` is not password-protected. In `both` mode it reaches `/mcp` with a random
+  key generated at each start and passed only to its own process (`MCP_API_KEY`), so it
+  needs no setup. Anyone who can open the chat page can still use the tools *through the
+  chat*; the key protects direct MCP access.
+
+**Setting it up on Azure (maintainer steps):**
+
+1. Generate a key: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+   Store it in your password manager.
+2. Azure portal → the App Service → **Settings → Environment variables → App settings →
+   + Add**. Name `MCP_API_KEYS`, value the key → **Apply**, then **Apply** → **Confirm**.
+   The app restarts.
+3. The server URL is the App Service's **Default domain** (Overview page) or its custom
+   domain, plus `/mcp`: `https://<your-app>.azurewebsites.net/mcp`.
+4. Check: `curl -i -X POST https://<your-app>.azurewebsites.net/mcp` returns `401`;
+   the same request with `-H "X-API-Key: <key>"` no longer returns 401.
+
+**Connecting Copilot Studio (Research Companion Copilot):** in the agent → **Tools →
+Add a tool → New tool → Model Context Protocol**. Fill in Server name, Server description
+and **Server URL** = `https://<your-app>.azurewebsites.net/mcp`. For Authentication choose
+**API key**, Type **Header**, header name **`X-API-Key`** → **Create**. When the connection
+is created, paste the key. Other MCP clients (Claude Desktop, VS Code) send the same header.
+
+**Rotating a key:** set `MCP_API_KEYS=<new>,<old>`, update every client to `<new>`, then
+set `MCP_API_KEYS=<new>`.
 - The launcher depends on `websockets` (bounded `<18`, matching Streamlit). It never imports
   Streamlit or `clients/`; the UI is a separate process.
 
@@ -1097,7 +1132,9 @@ redeploy switches each one to `both` and **both existing URLs keep working**. Ea
 serves the chat at `/` and the MCP endpoint at `/mcp`. Per app:
 
 - **Chat app** (currently `MCP_TRANSPORT` unset): no setting change is needed. It gains `/mcp`.
-- **MCP app** (currently `MCP_TRANSPORT=streamable-http`): `/mcp` is unchanged. To serve the
+- **Before redeploying either app, set `MCP_API_KEYS`** (steps above). Otherwise `/mcp`
+  answers 401 to every external client until it is set. The chat keeps working either way.
+- **MCP app** (currently `MCP_TRANSPORT=streamable-http`): `/mcp` keeps its URL but now needs the key. To serve the
   chat there too it needs the chat's settings (`OPENAI_API_KEY`, `OPENAI_BASE_URL`,
   `LLM_MODEL`) and **Web sockets = On** (Configuration → General settings). To keep it
   MCP-only, set `DEPLOY_MODE=mcp`.
@@ -1155,7 +1192,7 @@ fairsharing-mcp/
 │           └── curator.py            # 2 tools — Metadata auditing (367 lines)
 ├── tests/
 │   ├── conftest.py                   # Shared fixtures
-│   └── test_server.py               # 362 tests
+│   └── test_server.py               # 371 tests
 ├── clients/                          # Optional chat UI + client library
 │   ├── app.py                        # Streamlit chat interface
 │   ├── base.py                       # AbstractProvider
@@ -1217,4 +1254,4 @@ All scoring weights are **heuristic, not empirically calibrated**. Output includ
 
 ---
 
-*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 97 tools, 362 tests, 27 GraphQL query constants.*
+*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 97 tools, 371 tests, 27 GraphQL query constants.*

@@ -25,6 +25,8 @@ class ClientConfig:
     openai_base_url: str | None
     anthropic_api_key: str | None
     conversation_log_dir: str
+    # Sent as X-API-Key when connecting to an HTTP MCP server that requires one.
+    mcp_api_key: str | None = None
 
 
 def load_config() -> ClientConfig:
@@ -88,4 +90,5 @@ def load_config() -> ClientConfig:
         openai_base_url=openai_base_url,
         anthropic_api_key=anthropic_api_key,
         conversation_log_dir=conversation_log_dir,
+        mcp_api_key=os.environ.get("MCP_API_KEY") or None,
     )

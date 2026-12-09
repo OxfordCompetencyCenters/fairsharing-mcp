@@ -9534,6 +9534,9 @@ class TestCombinedDeployment(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(env["MCP_TRANSPORT"], "streamable-http")
         self.assertEqual(env["MCP_SERVER_URL"], "http://127.0.0.1:8123/mcp")
         self.assertNotIn("DEPLOY_MODE", env)
+        # The chat gets its own random key, which the /mcp auth layer accepts.
+        self.assertGreaterEqual(len(env["MCP_API_KEY"]), 32)
+        self.assertTrue(app.mcp_app._valid(env["MCP_API_KEY"]))
         cmd = app.supervisor.command
         self.assertIn("streamlit", cmd)
         self.assertEqual(cmd[cmd.index("--server.address") + 1], "127.0.0.1")
@@ -9544,6 +9547,119 @@ class TestCombinedDeployment(unittest.IsolatedAsyncioTestCase):
         script = (pathlib.Path(__file__).resolve().parents[1] / "startup.sh").read_text()
         self.assertIn("python -m fairsharing_mcp.serve", script)
         self.assertNotIn('MCP_TRANSPORT" = ', script)
+
+
+class TestMcpApiKeyAuth(unittest.IsolatedAsyncioTestCase):
+    """/mcp requires an API key (MCP_API_KEYS) and fails closed without one."""
+
+    async def _call(self, auth, headers=(), scope_type="http"):
+        reached = []
+
+        async def inner(scope, receive, send):
+            reached.append(scope["type"])
+
+        auth.app = inner
+        sent = []
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        await auth(
+            {"type": scope_type, "path": "/mcp", "headers": [(k, v) for k, v in headers]},
+            receive,
+            send,
+        )
+        return reached, sent
+
+    def _auth(self, keys, disabled=False):
+        from fairsharing_mcp.serve import ApiKeyAuth
+
+        return ApiKeyAuth(None, keys, disabled)
+
+    async def test_rejects_missing_and_wrong_key(self):
+        auth = self._auth(["k1"])
+        for headers in ([], [(b"x-api-key", b"nope")], [(b"authorization", b"Bearer nope")]):
+            reached, sent = await self._call(auth, headers)
+            self.assertEqual(reached, [])
+            self.assertEqual(sent[0]["status"], 401)
+            self.assertIn(b"X-API-Key", sent[1]["body"])
+
+    async def test_accepts_header_and_bearer(self):
+        auth = self._auth(["old-key", "new-key"])  # two keys: rotation without downtime
+        for headers in (
+            [(b"x-api-key", b"new-key")],
+            [(b"X-Api-Key", b" old-key ")],
+            [(b"authorization", b"Bearer new-key")],
+        ):
+            headers = [(k.lower(), v) for k, v in headers]
+            reached, sent = await self._call(auth, headers)
+            self.assertEqual(reached, ["http"], headers)
+            self.assertEqual(sent, [])
+
+    async def test_fails_closed_without_configured_keys(self):
+        reached, sent = await self._call(self._auth([]), [(b"x-api-key", b"")])
+        self.assertEqual(reached, [])
+        self.assertEqual(sent[0]["status"], 401)
+        self.assertIn(b"MCP_API_KEYS", sent[1]["body"])
+
+    async def test_disabled_opens_endpoint(self):
+        reached, _ = await self._call(self._auth([], disabled=True))
+        self.assertEqual(reached, ["http"])
+
+    async def test_lifespan_passes_and_websocket_is_closed(self):
+        auth = self._auth(["k1"])
+        reached, _ = await self._call(auth, scope_type="lifespan")
+        self.assertEqual(reached, ["lifespan"])
+        reached, sent = await self._call(auth, scope_type="websocket")
+        self.assertEqual(reached, [])
+        self.assertEqual(sent, [{"type": "websocket.close", "code": 1008}])
+
+    def test_key_and_flag_parsing(self):
+        from fairsharing_mcp import serve
+
+        with patch.dict(os.environ, {"MCP_API_KEYS": " a , ,b ", "MCP_AUTH_DISABLED": "no"}):
+            self.assertEqual(serve.get_api_keys(), ["a", "b"])
+            self.assertFalse(serve.auth_disabled())
+        with patch.dict(os.environ, {"MCP_AUTH_DISABLED": "true"}):
+            self.assertTrue(serve.auth_disabled())
+        self.assertEqual(serve.presented_key({"authorization": "Basic abc"}), None)
+
+    def test_combined_app_accepts_configured_and_internal_keys(self):
+        from fairsharing_mcp import serve
+
+        with patch.dict(os.environ, {"MCP_API_KEYS": "team-key"}):
+            os.environ.pop("MCP_AUTH_DISABLED", None)
+            app = serve.build_combined_app(port=8125, ui_port=8126)
+        self.assertTrue(app.mcp_app._valid("team-key"))
+        self.assertTrue(app.mcp_app._valid(app.supervisor.env["MCP_API_KEY"]))
+        self.assertFalse(app.mcp_app._valid("guess"))
+        self.assertFalse(app.mcp_app.disabled)
+        # The session-manager lifespan still runs on the unwrapped Starlette app.
+        self.assertTrue(hasattr(app.lifespan_app, "router"))
+
+    def test_fairsharing_mcp_http_mode_uses_secured_server(self):
+        from fairsharing_mcp import server
+
+        with (
+            patch.dict(os.environ, {"MCP_TRANSPORT": "streamable-http", "FASTMCP_PORT": "8127"}),
+            patch("fairsharing_mcp.serve.run_mcp_http") as run_http,
+            patch.object(server.mcp, "run") as run_plain,
+        ):
+            server.main()
+        run_http.assert_called_once_with(8127)
+        run_plain.assert_not_called()
+
+    def test_chat_client_sends_key(self):
+        src = (
+            pathlib.Path(__file__).resolve().parents[1]
+            / "clients"
+            / "providers"
+            / "openai_agents.py"
+        ).read_text()
+        self.assertIn('"X-API-Key": self.config.mcp_api_key', src)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,10 @@
   WebSocket). The chat connects to this same ``/mcp`` endpoint, so all users
   share one FAIRsharing client, cache and rate limit.
 - ``mcp``: only the MCP endpoint (what ``MCP_TRANSPORT=streamable-http`` used to do).
+
+In every mode that serves ``/mcp`` the endpoint requires an API key (``X-API-Key``
+header or ``Authorization: Bearer``) listed in ``MCP_API_KEYS``. With no key set it
+refuses every request; ``MCP_AUTH_DISABLED=true`` opens it for local development.
 - ``ui``: only the Streamlit chat, which spawns its own stdio MCP server per
   session (the previous default).
 
@@ -23,8 +27,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
+import json
 import logging
 import os
+import secrets
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -41,6 +48,7 @@ Send = Callable[[dict[str, Any]], Awaitable[None]]
 
 DEPLOY_MODES = ("both", "mcp", "ui")
 MCP_PATH = "/mcp"
+API_KEY_HEADER = "x-api-key"
 
 # Hop-by-hop headers (RFC 9110 §7.6.1) are connection-specific and must not be
 # forwarded by a proxy. content-length is recomputed by the server on the way back.
@@ -113,6 +121,114 @@ def streamlit_command(app_path: Path, address: str, port: int) -> list[str]:
         "--browser.gatherUsageStats",
         "false",
     ]
+
+
+# ---------------------------------------------------------------------------
+# API-key authentication for /mcp
+# ---------------------------------------------------------------------------
+
+
+def get_api_keys() -> list[str]:
+    """Accepted keys from MCP_API_KEYS (comma-separated, so a key can be rotated
+    without downtime: add the new key, update clients, then remove the old one)."""
+    return [k.strip() for k in os.getenv("MCP_API_KEYS", "").split(",") if k.strip()]
+
+
+def auth_disabled() -> bool:
+    """MCP_AUTH_DISABLED=true opens /mcp to anyone. For local development only."""
+    return os.getenv("MCP_AUTH_DISABLED", "").strip().lower() in ("1", "true", "yes")
+
+
+def presented_key(headers: dict[str, str]) -> str | None:
+    """The key a request carries: ``X-API-Key: <key>`` or ``Authorization: Bearer <key>``."""
+    if headers.get(API_KEY_HEADER):
+        return headers[API_KEY_HEADER].strip()
+    scheme, _, token = headers.get("authorization", "").partition(" ")
+    if scheme.lower() == "bearer" and token.strip():
+        return token.strip()
+    return None
+
+
+class ApiKeyAuth:
+    """ASGI middleware: reject HTTP requests without a valid API key (401).
+
+    Fails closed: with no keys configured every request is refused, unless
+    MCP_AUTH_DISABLED is set. Lifespan events pass through untouched.
+    """
+
+    def __init__(self, app, keys: list[str], disabled: bool = False):
+        self.app = app
+        self.keys = [k.encode() for k in keys]
+        self.disabled = disabled
+
+    def _valid(self, key: str | None) -> bool:
+        if not key:
+            return False
+        candidate = key.encode()
+        # Compare against every key in constant time (no early exit).
+        return any([hmac.compare_digest(candidate, k) for k in self.keys])
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if self.disabled or scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        headers = {
+            k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])
+        }
+        if self._valid(presented_key(headers)):
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        message = (
+            "Missing or invalid API key. Send it in the X-API-Key header."
+            if self.keys
+            else "This MCP server has no API key configured (set MCP_API_KEYS)."
+        )
+        body = json.dumps({"error": "unauthorized", "message": message}).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 401,
+                "headers": [(b"content-type", b"application/json")],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+
+def log_auth_state(keys: list[str], disabled: bool) -> None:
+    if disabled:
+        logger.warning("MCP_AUTH_DISABLED is set: /mcp is open to anyone. Local development only.")
+    elif not keys:
+        logger.error(
+            "MCP_API_KEYS is not set: every request to /mcp will be refused with 401. "
+            "Set MCP_API_KEYS (or MCP_AUTH_DISABLED=true for local development)."
+        )
+    else:
+        logger.info("/mcp requires an API key (%d key(s) configured)", len(keys))
+
+
+def secured_mcp_app(extra_keys: list[str] | None = None):
+    """FastMCP's streamable-HTTP app behind ApiKeyAuth."""
+    from fairsharing_mcp.app import mcp
+
+    keys = get_api_keys()
+    disabled = auth_disabled()
+    log_auth_state(keys, disabled)
+    inner = mcp.streamable_http_app()
+    return inner, ApiKeyAuth(inner, keys + list(extra_keys or []), disabled)
+
+
+def run_mcp_http(port: int) -> None:
+    """Serve only the MCP endpoint over streamable HTTP, behind the API-key check."""
+    import uvicorn
+
+    import fairsharing_mcp.tools  # noqa: F401 - registers the tools
+
+    configure_mcp_http("0.0.0.0", port)
+    _, app = secured_mcp_app()
+    uvicorn.run(app, host="0.0.0.0", port=port, log_level="info", proxy_headers=True)
 
 
 def configure_mcp_http(host: str, port: int) -> None:
@@ -395,10 +511,14 @@ class CombinedApp:
     also start/stop the optional supervisor for the UI process.
     """
 
-    def __init__(self, mcp_app, ui_app, supervisor: ProcessSupervisor | None = None):
-        self.mcp_app = mcp_app
+    def __init__(
+        self, mcp_app, ui_app, supervisor: ProcessSupervisor | None = None, lifespan_app=None
+    ):
+        self.mcp_app = mcp_app  # what /mcp requests reach (normally ApiKeyAuth-wrapped)
         self.ui_app = ui_app
         self.supervisor = supervisor
+        # The Starlette app that owns the MCP session-manager lifespan.
+        self.lifespan_app = lifespan_app if lifespan_app is not None else mcp_app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":
@@ -413,7 +533,9 @@ class CombinedApp:
         assert message["type"] == "lifespan.startup"
         try:
             async with contextlib.AsyncExitStack() as stack:
-                await stack.enter_async_context(self.mcp_app.router.lifespan_context(self.mcp_app))
+                await stack.enter_async_context(
+                    self.lifespan_app.router.lifespan_context(self.lifespan_app)
+                )
                 if self.supervisor:
                     self.supervisor.start()
                     stack.push_async_callback(self.supervisor.stop)
@@ -430,10 +552,13 @@ class CombinedApp:
 
 def build_combined_app(port: int, ui_port: int, start_ui: bool = True) -> CombinedApp:
     """Build the ``both``-mode app. With start_ui=False the UI is assumed running."""
-    from fairsharing_mcp.app import mcp
 
     configure_mcp_http("0.0.0.0", port)
-    mcp_app = mcp.streamable_http_app()
+    # The chat reaches /mcp over loopback with its own random key, generated per start
+    # and never written anywhere, so the chat needs no configuration and external
+    # callers still need one of the MCP_API_KEYS.
+    internal_key = secrets.token_urlsafe(32)
+    inner, mcp_app = secured_mcp_app(extra_keys=[internal_key])
     proxy = StreamlitProxy(f"http://127.0.0.1:{ui_port}")
 
     supervisor = None
@@ -449,13 +574,14 @@ def build_combined_app(port: int, ui_port: int, start_ui: bool = True) -> Combin
             # stdio server per session: one shared cache and rate limit toward FAIRsharing.
             env["MCP_TRANSPORT"] = "streamable-http"
             env["MCP_SERVER_URL"] = f"http://127.0.0.1:{port}{MCP_PATH}"
+            env["MCP_API_KEY"] = internal_key
             env.pop("DEPLOY_MODE", None)
             supervisor = ProcessSupervisor(
                 streamlit_command(app_path, "127.0.0.1", ui_port),
                 env=env,
                 cwd=str(app_path.parent.parent),
             )
-    return CombinedApp(mcp_app, proxy, supervisor)
+    return CombinedApp(mcp_app, proxy, supervisor, lifespan_app=inner)
 
 
 def main() -> None:
@@ -475,11 +601,7 @@ def main() -> None:
         os.execv(sys.executable, streamlit_command(app_path, "0.0.0.0", port))
 
     if mode == "mcp":
-        import fairsharing_mcp.tools  # noqa: F401 - registers the tools
-        from fairsharing_mcp.app import mcp
-
-        configure_mcp_http("0.0.0.0", port)
-        mcp.run(transport="streamable-http")
+        run_mcp_http(port)
         return
 
     import uvicorn

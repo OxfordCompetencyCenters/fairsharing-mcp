@@ -269,7 +269,14 @@ class OpenAIAgentsProvider(BaseLLMProvider):
         try:
             if self.config.mcp_transport == "streamable-http":
                 mcp_server: MCPServerStdio | MCPServerStreamableHttp = MCPServerStreamableHttp(
-                    params={"url": self.config.mcp_server_url},
+                    params={
+                        "url": self.config.mcp_server_url,
+                        **(
+                            {"headers": {"X-API-Key": self.config.mcp_api_key}}
+                            if self.config.mcp_api_key
+                            else {}
+                        ),
+                    },
                     client_session_timeout_seconds=120,
                 )
             else:

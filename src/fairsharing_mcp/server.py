@@ -14,10 +14,17 @@ def main():
 
     Transport is controlled by MCP_TRANSPORT env var:
       - "stdio" (default) — local subprocess, used by Claude Desktop and Streamlit client
-      - "streamable-http" — remote HTTP endpoint, used by MCP clients via URL
+      - "streamable-http" — remote HTTP endpoint at /mcp, requiring an API key
+        (MCP_API_KEYS; see fairsharing_mcp.serve)
     """
     transport = os.getenv("MCP_TRANSPORT", "stdio")
     logger.info("Starting FAIRsharing MCP server (transport=%s)...", transport)
+    if transport == "streamable-http":
+        # Same API-key check as fairsharing-serve: an HTTP endpoint is never left open.
+        from fairsharing_mcp.serve import get_port, run_mcp_http
+
+        run_mcp_http(int(os.getenv("FASTMCP_PORT") or get_port()))
+        return
     mcp.run(transport=transport)
 
 
