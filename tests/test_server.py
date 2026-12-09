@@ -28,6 +28,7 @@ from fairsharing_mcp.tools.comparison import (
     analyze_transitive_impact,
     assess_dmp_compliance,
     check_policy_database_compliance,
+    compare_multiple_records,
     find_compliant_standards,
 )
 from fairsharing_mcp.tools.curator import batch_audit_metadata
@@ -9158,6 +9159,28 @@ class TestRecordDetailsExposure(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn("email", selected)
         self.assertNotIn("maintainers", SEARCH_RECORDS_QUERY)
+
+
+class TestListLimitSchemaMatchesCode(unittest.IsolatedAsyncioTestCase):
+    """A tool's published schema (maxItems) must equal the limit its code enforces.
+    compare_multiple_records advertised 50 and get_records_batch 50, while the code
+    rejected more than 10 and 20: a client trusting the schema got an error."""
+
+    async def _max_items(self, tool_name: str, param: str) -> int:
+        from fairsharing_mcp.app import mcp
+
+        tools = {t.name: t for t in await mcp.list_tools()}
+        return tools[tool_name].inputSchema["properties"][param]["maxItems"]
+
+    async def test_compare_multiple_records_limit(self):
+        self.assertEqual(
+            await self._max_items("fairsharing_compare_multiple_records", "record_ids"), 10
+        )
+        self.assertIn("at most 10", await compare_multiple_records(list(range(1, 12))))
+
+    async def test_get_records_batch_limit(self):
+        self.assertEqual(await self._max_items("fairsharing_get_records_batch", "record_ids"), 20)
+        self.assertIn("at most 20", await get_records_batch(list(range(1, 22))))
 
 
 if __name__ == "__main__":

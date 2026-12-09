@@ -250,7 +250,8 @@ async def compare_records(
 )
 async def compare_multiple_records(
     record_ids: Annotated[
-        list[int], Field(min_length=2, max_length=50, description="List of record IDs")
+        # Must match the in-code limit below; this said 50 while the code rejected >10.
+        list[int], Field(min_length=2, max_length=10, description="List of 2-10 record IDs")
     ],
     output_format: Annotated[
         str,
