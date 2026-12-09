@@ -21,8 +21,10 @@ assistant's heuristic estimates from record fields. In answers:
 
 ## Workflow
 1. **Resolve each named resource exactly** (`fairsharing_resolve_identifier` or a search).
-   Watch for ambiguous names and abbreviations: one acronym can match a database and an
-   unrelated ontology. Say which one you mean, or ask. If a named resource doesn't
+   Search exactly the term the user typed before expanding an abbreviation in your head:
+   one acronym can match a database and an unrelated ontology, and expanding it first
+   hides the other match. If several records match, list them and answer for the likeliest
+   one, saying which you chose. Say which one you mean, or ask. If a named resource doesn't
    exist in FAIRsharing, say so plainly and never describe an imagined one. Then help the
    user anyway: search the subject or keywords in its name and offer the closest real
    records (the main repositories for that subject), with

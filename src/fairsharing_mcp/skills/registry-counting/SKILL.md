@@ -43,6 +43,13 @@ even when every listed record is real.
   resource itself is unmaintained. Say "has no claimed maintainer".
 - `is_approved`: approved by FAIRsharing curators.
 
+## "Major", "main" or "most important" items: look them up, don't sample
+When the user asks about the major policies, the main repositories or the most important
+countries, decide what "major" means (e.g. most policy recommendations, largest funders,
+top of a count by country), say so, and look those records up directly. Picking examples
+from the first page of a filtered search misses the important ones whenever the list is
+ordered by something else.
+
 ## Finish the job: make flagged items actionable
 When you flag records (deprecated, no maintainer, recommended), the reader's next question
 is "by whom?" or "what now?". Do the one extra lookup that answers it: for example, for a
