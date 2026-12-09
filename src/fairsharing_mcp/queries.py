@@ -48,12 +48,6 @@ query SearchRecords(
             objectTypes { label }
             createdAt
             metadata
-            maintainers {
-              id
-              username
-              email
-              maintainedRecords { id }
-            }
         }
         totalCount
         totalPages
@@ -96,12 +90,8 @@ query GetRecord($id: ID!) {
             fairsharingRecord { id name abbreviation registry type status doi }
             recordAssocLabel
         }
-        maintainers {
-            id
-            username
-            email
-            maintainedRecords { id }
-        }
+        # id + username only: maintainer email is account data, not record metadata.
+        maintainers { id username }
     }
 }
 """
