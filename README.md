@@ -32,6 +32,8 @@ uv run fairsharing-mcp
 
 The server communicates over stdout/stdin (stdio transport). It is typically launched automatically by your MCP client (Claude Desktop, VS Code Copilot, etc.) — you do not need to start it manually.
 
+To run it as a remote HTTP endpoint instead, set `MCP_TRANSPORT=streamable-http`. The endpoint is `/mcp` on `FASTMCP_HOST:FASTMCP_PORT` (default `0.0.0.0:8000`).
+
 ### Streamlit Chat UI
 
 A browser-based chatbot interface is included in the `clients/` directory.
@@ -346,7 +348,7 @@ All 97 tools accept `output_format` parameter:
 server.py -> tools/__init__.py -> tools/*.py -> app.py -> client.py -> FAIRsharing GraphQL API
 ```
 
-- **FastMCP** framework with stdio transport
+- **FastMCP** framework; stdio transport by default, streamable HTTP when `MCP_TRANSPORT=streamable-http`
 - **Async GraphQL client** with token bucket rate limiting (5 RPS), LRU response cache (500 entries), connection pooling
 - **97 tools** across 12 domain modules with MCP annotations (`readOnlyHint`, `idempotentHint`, `openWorldHint`)
 - **Pydantic Field validation** on all tool parameters (range constraints, patterns, descriptions)
@@ -357,12 +359,17 @@ See `CLAUDE.md` for detailed architecture documentation.
 
 ## Development
 
+pytest is not a declared dependency, so it is not in the project `.venv`; `uv run --with
+pytest` adds it for the run. `FAIRSHARING_API_KEY` must be set to some value (a local
+`.env` is enough; otherwise `FAIRSHARING_API_KEY=dummy`) because four tests do not mock
+the client. No test makes a real API call.
+
 ```bash
-# Run all tests (332 tests)
-python -m pytest tests/test_server.py
+# Run all tests (expected: 332 passed)
+uv run --with pytest python -m pytest tests/test_server.py
 
 # Run specific tests
-python -m pytest tests/test_server.py -k "pagerank" -v
+uv run --with pytest python -m pytest tests/test_server.py -k "pagerank" -v
 
 # Lint
 ruff check src/ tests/
