@@ -341,7 +341,7 @@ Auth:   X-GraphQL-Key header
 Method: POST (JSON body with query + variables)
 ```
 
-### 4.2 Query Constants (`queries.py` — 429 lines)
+### 4.2 Query Constants (`queries.py` — 437 lines)
 
 The server defines 27 GraphQL query constants, grouped by domain:
 
@@ -425,16 +425,16 @@ All 97 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 | 5 | `advanced_filter_records` | query, registry, record_type, status, subjects, domains, taxonomies, user_defined_tags, is_recommended, is_approved, is_maintained, has_publication, is_implemented, uses_persistent_identifier, has_preservation_policy, has_resource_sustainability, data_access, data_curation, data_deposition_condition, citation_to_publications, data_contact_info, data_versioning, recommends_database, recommends_standard, page, per_page, output_format | All `multiTagFilter` parameters exposed |
 | 6 | `search_by_doi` | doi, output_format | DOI lookup with URL normalization (handles doi.org URLs and fairsharing.org URLs) |
 
-### 5.2 Record Tools — `records.py` (1,368 lines, 8 tools)
+### 5.2 Record Tools — `records.py` (1,421 lines, 8 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 7 | `get_record` | record_id, output_format | Full record detail |
+| 7 | `get_record` | record_id, output_format | Full record detail. Also returns maintainers (id/username), organisations with relation / lead / ROR / grant, and from the `metadata` blob: support links, data access points & processes, associated tools, certifications & badges, cross-references, contacts, deprecation. Both formats carry the same data (shared `formatters.extract_record_details()`); empty categories are `[]` in JSON and listed in a markdown "Not recorded" line |
 | 8 | `list_associations` | record_id, direction, label, registry, page, per_page, output_format | Complete, paginated list of a record's associations with exact `recordAssocLabel` labels (the API returns all associations in one response; pagination is client-side) |
 | 9 | `get_record_graph` | record_id, summary_mode, output_format | Parse and analyze record's knowledge graph |
 | 10 | `get_record_types` | bypass_cache, output_format | List all record types per registry |
 | 11 | `filter_records_by_date` | query, min_year, max_year, registry, limit, use_updated_at, max_scan, output_format | Client-side date filtering with configurable scan depth |
-| 12 | `get_records_batch` | record_ids (2–50), output_format | Bulk fetch multiple records by ID |
+| 12 | `get_records_batch` | record_ids (2–20), output_format | Bulk fetch multiple records by ID, with `maintainer_count` / `maintainer_ids` per record |
 | 13 | `find_referencing_records` | record_id, relationship, registry, output_format | Reverse lookup: who references this record? |
 | 14 | `resolve_identifier` | identifier, output_format | Resolve a FAIRsharing DOI, URL, or abbreviation to a record ID and canonical URL |
 
@@ -841,7 +841,7 @@ async def some_tool(record_id: int, output_format: str = "markdown") -> str:
 | Test file | `tests/test_server.py` |
 | Shared fixtures | `tests/conftest.py` |
 | Test class | `TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase)` |
-| Total tests | 332 |
+| Total tests | 347 |
 | Test runner | pytest (not a declared dependency — see 10.6) |
 | CI | GitHub CodeQL default setup only; the test suite is **not** run in CI |
 
@@ -921,7 +921,7 @@ calls `load_dotenv()`); in a fresh clone or CI use `FAIRSHARING_API_KEY=dummy`. 
 makes a real network call.
 
 ```bash
-# Full suite (expected: 332 passed)
+# Full suite (expected: 347 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Single test
@@ -1065,19 +1065,19 @@ fairsharing-mcp/
 │   └── fairsharing_mcp/
 │       ├── __init__.py               # Package init
 │       ├── server.py                 # Entry point (25 lines)
-│       ├── app.py                    # FastMCP instance + client singleton (264 lines)
+│       ├── app.py                    # FastMCP instance + client singleton (271 lines)
 │       ├── client.py                 # GraphQL client with rate limiting, cache, retry (407 lines)
 │       ├── config.py                 # Environment-based configuration (100 lines)
 │       ├── validation.py             # Input validation utilities (68 lines)
-│       ├── queries.py                # 27 GraphQL query constants (429 lines)
+│       ├── queries.py                # 27 GraphQL query constants (437 lines)
 │       ├── constants.py              # Weights, thresholds, validation sets (245 lines)
-│       ├── formatters.py             # Output formatting + scoring (1,001 lines)
+│       ├── formatters.py             # Output formatting + scoring (1,255 lines)
 │       ├── helpers.py                # Fallback fetchers, mandate extraction (256 lines)
 │       ├── graph_utils.py            # ParsedGraph, merge, thread offloading (278 lines)
 │       └── tools/
 │           ├── __init__.py           # Imports all 12 modules (16 lines)
 │           ├── search.py             # 6 tools — Search, DOI lookup (1,459 lines)
-│           ├── records.py            # 8 tools — Record detail, batch fetch, resolve (1,368 lines)
+│           ├── records.py            # 8 tools — Record detail, batch fetch, resolve (1,421 lines)
 │           ├── taxonomy.py           # 11 tools — Subjects, domains, species (1,004 lines)
 │           ├── organisations.py      # 6 tools — Orgs, countries, regions (791 lines)
 │           ├── standards.py          # 7 tools — Maturity, adoption, emerging (1,936 lines)
@@ -1090,7 +1090,7 @@ fairsharing-mcp/
 │           └── curator.py            # 2 tools — Metadata auditing (367 lines)
 ├── tests/
 │   ├── conftest.py                   # Shared fixtures
-│   └── test_server.py               # 332 tests
+│   └── test_server.py               # 347 tests
 ├── clients/                          # Optional chat UI + client library
 │   ├── app.py                        # Streamlit chat interface
 │   ├── base.py                       # AbstractProvider
@@ -1115,7 +1115,7 @@ fairsharing-mcp/
 
 | Decision | Rationale | Trade-off |
 |----------|-----------|-----------|
-| **Single-file test suite** | Simple mocking pattern, single patch target | 8,895 lines in one file; harder to navigate |
+| **Single-file test suite** | Simple mocking pattern, single patch target | 9,164 lines in one file; harder to navigate |
 | **No networkx dependency** | Zero external deps for graph algorithms; full control over weights | More code to maintain; limited to implemented algorithms |
 | **Client-side date filtering** | API lacks date filter support | Requires scanning up to 50,000 records; higher API usage |
 | **Flat list from multiTagFilter** | API design (not our choice) | Must handle differently from paginated search responses |
@@ -1152,4 +1152,4 @@ All scoring weights are **heuristic, not empirically calibrated**. Output includ
 
 ---
 
-*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 97 tools, 332 tests, 27 GraphQL query constants.*
+*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 97 tools, 347 tests, 27 GraphQL query constants.*

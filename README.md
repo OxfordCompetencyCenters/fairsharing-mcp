@@ -154,12 +154,12 @@ All tools are prefixed with `fairsharing_` and support both `markdown` (default)
 
 | Tool | Description |
 |------|-------------|
-| `fairsharing_get_record` | Get detailed information about a record |
+| `fairsharing_get_record` | Get detailed information about a record, including maintainers, organisation relations (ROR, grants), support links, data access points, certifications, cross-references and contacts |
 | `fairsharing_list_associations` | Enumerate ALL of a record's associations, paginated, with exact relationship labels |
 | `fairsharing_get_record_graph` | Get a record's relationship graph |
 | `fairsharing_get_record_types` | List all record types |
 | `fairsharing_filter_records_by_date` | Find records by creation/update year range |
-| `fairsharing_get_records_batch` | Bulk fetch 2-50 records by ID list |
+| `fairsharing_get_records_batch` | Bulk fetch 2-20 records by ID list, with maintainer counts and IDs |
 | `fairsharing_find_referencing_records` | Reverse-lookup records that reference a given record |
 | `fairsharing_resolve_identifier` | Resolve a FAIRsharing DOI, URL, or abbreviation to a record ID |
 
@@ -263,7 +263,7 @@ Advanced algorithms operating on a record's local neighborhood graph. Pure Pytho
 | Tool | Description |
 |------|-------------|
 | `fairsharing_compare_records` | Side-by-side comparison of two records |
-| `fairsharing_compare_multiple_records` | Compare 2-50 records at once |
+| `fairsharing_compare_multiple_records` | Compare 2-10 records at once |
 | `fairsharing_compare_subject_landscapes` | Compare record distributions across subjects |
 | `fairsharing_compare_collections` | Compare two collections |
 | `fairsharing_check_policy_database_compliance` | Check if a database complies with a policy |
@@ -365,7 +365,7 @@ pytest` adds it for the run. `FAIRSHARING_API_KEY` must be set to some value (a 
 the client. No test makes a real API call.
 
 ```bash
-# Run all tests (expected: 332 passed)
+# Run all tests (expected: 347 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Run specific tests
