@@ -53,9 +53,8 @@ FAIRSHARING_API_KEY=your-api-key
 **Step 2 — Install client dependencies:**
 
 ```bash
-uv sync
-# If using the OpenAI Agents provider:
-pip install openai-agents
+uv sync --extra chat   # server + chat (streamlit, openai-agents>=0.27.0)
+# or: pip install ".[chat]"
 ```
 
 **Step 3 — Start the app:**
@@ -82,7 +81,7 @@ The app opens at [http://localhost:8501](http://localhost:8501).
 | everything else | Streamlit chat UI (FAIRsharing Assistant) |
 
 ```bash
-uv run --with streamlit --with openai-agents fairsharing-serve   # http://localhost:8000
+uv sync --extra chat && uv run fairsharing-serve   # http://localhost:8000
 ```
 
 On Azure App Service the start command `startup.sh` runs this. The chat connects to the

@@ -134,4 +134,4 @@ websockets==17.4 ; python_full_version >= '3.11'
 # deliberately NOT emitted here (`--no-emit-project`). A bare `-e .` in this file would
 # resolve against the caller's working directory on the deploy host, not the repo root.
 streamlit>=1.40.0
-openai-agents>=0.8.0
+openai-agents>=0.27.0

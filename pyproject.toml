@@ -30,6 +30,16 @@ dependencies = [
     "python-dotenv>=1.2.2",
 ]
 
+[project.optional-dependencies]
+# The Streamlit chat (clients/) and the optional fairsharing_ask tool. Install with
+# `uv sync --extra chat` or `pip install ".[chat]"`. openai-agents >= 0.27.0 is needed
+# with current openai releases: older agents builds token-usage details that newer
+# openai rejects ("InputTokensDetails cache_write_tokens Field required").
+chat = [
+    "streamlit>=1.40.0",
+    "openai-agents>=0.27.0",
+]
+
 [tool.uv]
 # Security floors for TRANSITIVE dependencies (all reached via mcp). These are not
 # packages this project imports, so they are constraints rather than dependencies —

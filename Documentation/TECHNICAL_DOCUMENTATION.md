@@ -31,11 +31,11 @@ The FAIRsharing MCP Server is a Model Context Protocol (MCP) server that exposes
 | Skills (`SKILL.md` playbooks) | 4 |
 | Lines of code (source) | 23,543 |
 | Lines of code (tests) | 9,995 |
-| Test count | 396 |
+| Test count | 398 |
 | GraphQL query constants | 28 |
 | Graph algorithms | 8 (pure Python, no networkx) |
 | Python version | 3.10+ |
-| Dependencies | 4 (mcp, httpx, websockets, python-dotenv); `openai-agents` only for `fairsharing_ask` |
+| Dependencies | 4 (mcp, httpx, websockets, python-dotenv); optional extra `chat` (streamlit, openai-agents>=0.27.0) for the chat UI and `fairsharing_ask` |
 
 ### Technology Stack
 
@@ -892,7 +892,7 @@ async def some_tool(record_id: int, output_format: str = "markdown") -> str:
 | Test file | `tests/test_server.py` |
 | Shared fixtures | `tests/conftest.py` |
 | Test class | `TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase)` |
-| Total tests | 396 |
+| Total tests | 398 |
 | Test runner | pytest (not a declared dependency — see 10.6) |
 | CI | GitHub CodeQL default setup only; the test suite is **not** run in CI |
 
@@ -986,7 +986,7 @@ calls `load_dotenv()`); in a fresh clone or CI use `FAIRSHARING_API_KEY=dummy`. 
 makes a real network call.
 
 ```bash
-# Full suite (expected: 396 passed)
+# Full suite (expected: 398 passed)
 uv run --with pytest python -m pytest tests/test_server.py
 
 # Single test
@@ -1329,4 +1329,4 @@ All scoring weights are **heuristic, not empirically calibrated**. Output includ
 
 ---
 
-*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 100 tools (+ optional `fairsharing_ask`), 396 tests, 28 GraphQL query constants, 4 skills.*
+*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 100 tools (+ optional `fairsharing_ask`), 398 tests, 28 GraphQL query constants, 4 skills.*
