@@ -19,6 +19,7 @@ from clients.config import load_config  # noqa: E402
 from clients.conversation_logger import ConversationLogger  # noqa: E402
 from clients.history import ConversationHistory  # noqa: E402
 from clients.providers import create_provider  # noqa: E402
+from clients.welcome import WELCOME_MESSAGE  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Page config
@@ -134,6 +135,10 @@ def _render_message_with_copy(content: str) -> None:
 def _render_chat() -> None:
     if "messages" not in st.session_state:
         st.session_state.messages = []
+
+    # Welcome message: shown by the UI only, never stored in history or sent to the model
+    with st.chat_message("assistant"):
+        st.markdown(WELCOME_MESSAGE)
 
     # Replay history
     for msg in st.session_state.messages:

@@ -9903,6 +9903,23 @@ class TestAdoptionDatabaseCategories(unittest.IsolatedAsyncioTestCase):
         self.assertIn("3 distinct databases adopt it", md)
 
 
+class TestChatWelcomeMessage(unittest.TestCase):
+    """The chat introduces itself, without the welcome entering the model's history."""
+
+    def test_welcome_wording(self):
+        from clients.welcome import WELCOME_MESSAGE
+
+        self.assertTrue(WELCOME_MESSAGE.startswith("Hi! I'm FRED"))
+        self.assertIn("FIONA", WELCOME_MESSAGE)
+        self.assertIn("https://fairsharing.org/", WELCOME_MESSAGE)
+        self.assertIn("mailto:contact@fairsharing.org", WELCOME_MESSAGE)
+
+    def test_app_shows_welcome_outside_history(self):
+        src = (pathlib.Path(__file__).resolve().parent.parent / "clients" / "app.py").read_text()
+        self.assertIn("st.markdown(WELCOME_MESSAGE)", src)
+        self.assertNotIn("WELCOME_MESSAGE})", src)  # never appended to messages
+
+
 class TestRecordedFieldsSurfaced(unittest.TestCase):
     """Fields that exist in the metadata blob reach the output (they were once dropped)."""
 
