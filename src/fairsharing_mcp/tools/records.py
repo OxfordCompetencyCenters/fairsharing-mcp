@@ -10,11 +10,17 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from fairsharing_mcp import app, config
-from fairsharing_mcp.client import FAIRsharingError
+from fairsharing_mcp.client import FAIRsharingAuthError, FAIRsharingError
+from fairsharing_mcp.constants import (
+    MAX_BATCH_RECORDS,
+    MAX_USER_LOOKUP,
+    MAX_USER_RECORDS_SHOWN,
+)
 from fairsharing_mcp.formatters import (
     LIST_ASSOCIATIONS_REMEDY,
     build_fairsharing_url,
     escape_md_table,
+    extract_record_details,
     format_record_detail,
     format_record_summary,
     truncation_notice,
@@ -26,6 +32,7 @@ from fairsharing_mcp.queries import (
     GET_RECORD_QUERY,
     GET_RECORD_TYPES_QUERY,
     GET_RECORD_WITH_ASSOCIATIONS_QUERY,
+    GET_USER_QUERY,
     SEARCH_RECORDS_QUERY,
 )
 from fairsharing_mcp.validation import validate_record_id
@@ -54,13 +61,28 @@ async def get_record(
 ) -> str:
     """Get detailed information about a specific FAIRsharing record.
 
+    Returns the record's basic fields, subjects, domains, taxonomies, countries,
+    publications, licences (with relation type), user-defined tags, relationships,
+    and these curated details:
+      - organisations with relation type (maintains/funds/...), lead flag, ROR ID, grant
+      - maintainers (count and user IDs/usernames; no emails)
+      - support links (type, name, URL)
+      - data access points / processes (access method e.g. REST, SPARQL; read/write)
+      - associated tools
+      - certifications and community badges
+      - cross-references to other registries (e.g. re3data)
+      - contacts (name, email, ORCID) and deprecation date/reason
+    Both formats carry the same data. Empty categories are listed explicitly
+    (markdown "Not recorded" line; [] in JSON), so an empty value means the
+    record has none, not that it could not be retrieved.
+
     Args:
         record_id: The FAIRsharing record ID (integer)
         output_format: Output format: "markdown" (default) for human-readable output,
             "json" for machine-readable structured data suitable for programmatic chaining.
 
     Returns:
-        Comprehensive record details including relationships, publications, etc.
+        Comprehensive record details as described above.
     """
     try:
         record_id = validate_record_id(record_id)
@@ -78,6 +100,7 @@ async def get_record(
 
         if output_format == "json":
             _doi = record.get("doi")
+            details = extract_record_details(record)
 
             # Associations used to be omitted from JSON entirely, which made the
             # machine-readable format strictly less informative than the markdown one.
@@ -126,6 +149,14 @@ async def get_record(
                     "description": record.get("description"),
                     "created_at": record.get("createdAt"),
                     "updated_at": record.get("updatedAt"),
+                    "is_approved": record.get("isApproved"),
+                    "is_maintained": record.get("isMaintained"),
+                    "is_recommended": record.get("isRecommended"),
+                    "object_types": [
+                        o.get("label")
+                        for o in record.get("objectTypes") or []
+                        if o.get("label") and o["label"] != "object type not found"
+                    ],
                     "subjects": [
                         s.get("label") for s in record.get("subjects", []) if s.get("label")
                     ],
@@ -133,7 +164,7 @@ async def get_record(
                         d.get("label") for d in record.get("domains", []) if d.get("label")
                     ],
                     "taxonomies": [
-                        t.get("name") for t in record.get("taxonomies", []) if t.get("name")
+                        t.get("label") for t in record.get("taxonomies", []) if t.get("label")
                     ],
                     "countries": [
                         c.get("name") for c in record.get("countries", []) if c.get("name")
@@ -142,6 +173,7 @@ async def get_record(
                         {
                             "name": ll.get("licence", {}).get("name"),
                             "url": ll.get("licence", {}).get("url"),
+                            "relation": ll.get("relation"),
                         }
                         for ll in record.get("licenceLinks", [])
                         if ll.get("licence")
@@ -167,6 +199,25 @@ async def get_record(
                         if assoc_truncated
                         else "Complete: all associations for this record are included above."
                     ),
+                    # null = not fetched; 0 / [] = the record has none.
+                    "maintainer_count": details["maintainer_count"],
+                    "maintainer_ids": (
+                        [m["id"] for m in details["maintainers"]]
+                        if details["maintainer_count"] is not None
+                        else None
+                    ),
+                    "maintainers": details["maintainers"],
+                    "organisations": details["organisation_links"],
+                    "user_defined_tags": details["user_defined_tags"],
+                    "support_links": details["support_links"],
+                    "access_points": details["access_points"],
+                    "associated_tools": details["associated_tools"],
+                    "certifications_and_badges": details["certifications_and_badges"],
+                    "cross_references": details["cross_references"],
+                    "contacts": details["contacts"],
+                    "deprecation": details["deprecation"],
+                    "year_creation": details["year_creation"],
+                    "recorded_conditions": details["recorded_conditions"],
                 },
                 indent=2,
             )
@@ -970,7 +1021,12 @@ async def filter_records_by_date(
 )
 async def get_records_batch(
     record_ids: Annotated[
-        list[int], Field(min_length=2, max_length=50, description="List of record IDs")
+        list[int],
+        Field(
+            min_length=2,
+            max_length=MAX_BATCH_RECORDS,
+            description=f"List of 2-{MAX_BATCH_RECORDS} record IDs",
+        ),
     ],
     output_format: Annotated[
         str,
@@ -983,21 +1039,25 @@ async def get_records_batch(
 ) -> str:
     """Fetch multiple records by ID in a single call.
 
-    Retrieves 2-20 records in parallel (chunked to avoid rate limit bursts)
+    Retrieves records in parallel (chunked to avoid rate limit bursts)
     and returns them as a combined summary. Use this instead of calling
-    get_record in a loop.
+    get_record in a loop. Each record includes its maintainer count and
+    maintainer user IDs, so this is the tool for "which of these records have
+    maintainers?" — for more records than the record_ids maximum, call it
+    repeatedly.
 
     Args:
-        record_ids: List of 2-20 FAIRsharing record IDs.
+        record_ids: FAIRsharing record IDs (maximum given in the parameter schema).
         output_format: "markdown" (default) or "json" for structured data.
 
     Returns:
-        Combined record summaries or JSON array of record data.
+        Combined record summaries or JSON array of record data, including
+        maintainer_count and maintainer_ids per record.
     """
     if len(record_ids) < 2:
         return "Please provide at least 2 record IDs."
-    if len(record_ids) > 20:
-        return "Please provide at most 20 record IDs."
+    if len(record_ids) > MAX_BATCH_RECORDS:
+        return f"Please provide at most {MAX_BATCH_RECORDS} record IDs."
 
     client = app.get_client()
     results: list[dict | None] = []
@@ -1033,6 +1093,7 @@ async def get_records_batch(
             json_records = []
             for record in fetched:
                 _doi = record.get("doi")
+                details = extract_record_details(record)
                 json_records.append(
                     {
                         "id": record.get("id"),
@@ -1047,6 +1108,12 @@ async def get_records_batch(
                         "description": record.get("description"),
                         "created_at": record.get("createdAt"),
                         "updated_at": record.get("updatedAt"),
+                        "maintainer_count": details["maintainer_count"],
+                        "maintainer_ids": (
+                            [m["id"] for m in details["maintainers"]]
+                            if details["maintainer_count"] is not None
+                            else None
+                        ),
                     }
                 )
             return json.dumps({"records": json_records, "failed_ids": failed_ids}, indent=2)
@@ -1366,3 +1433,157 @@ async def resolve_identifier(
 
     except FAIRsharingError as e:
         return f"Error resolving identifier: {e}"
+
+
+@app.mcp.tool(
+    name="fairsharing_get_users",
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        idempotentHint=True,
+        openWorldHint=True,
+    ),
+)
+async def get_users(
+    user_ids: Annotated[
+        list[int],
+        Field(
+            min_length=1,
+            max_length=MAX_USER_LOOKUP,
+            description=f"List of 1-{MAX_USER_LOOKUP} FAIRsharing user IDs",
+        ),
+    ],
+    output_format: Annotated[
+        str,
+        Field(
+            default="markdown",
+            pattern="^(markdown|json)$",
+            description="Output format: 'markdown' or 'json'",
+        ),
+    ] = "markdown",
+) -> str:
+    """Look up FAIRsharing users by ID: public profile and the records they maintain.
+
+    Use this after `fairsharing_get_record` or `fairsharing_get_records_batch`, which
+    return maintainer user IDs, to learn who a maintainer is and what else they
+    maintain. Returns only public profile fields: user ID, username, ORCID, whether
+    the account is deactivated (a record whose only maintainers are deactivated is
+    effectively unmaintained), and the maintained records. Email addresses and other
+    account data are never retrieved.
+
+    With one user ID every maintained record is listed. With several, each user's
+    list is capped (the count stays exact); look a user up alone for the full list.
+
+    Args:
+        user_ids: FAIRsharing user IDs (maximum given in the parameter schema).
+        output_format: "markdown" (default) or "json" for structured data.
+
+    Returns:
+        Per-user profile and maintained records, plus the IDs that were not found.
+    """
+    if not user_ids:
+        return "Please provide at least 1 user ID."
+    if len(user_ids) > MAX_USER_LOOKUP:
+        return f"Please provide at most {MAX_USER_LOOKUP} user IDs."
+
+    client = app.get_client()
+    unique_ids = list(dict.fromkeys(user_ids))
+    cap = None if len(unique_ids) == 1 else MAX_USER_RECORDS_SHOWN
+    users: list[dict] = []
+    not_found: list[int] = []
+    errors: list[str] = []
+    chunk_size = 5
+
+    for i in range(0, len(unique_ids), chunk_size):
+        chunk = unique_ids[i : i + chunk_size]
+        responses = await asyncio.gather(
+            *[client.query(GET_USER_QUERY, {"id": uid}) for uid in chunk],
+            return_exceptions=True,
+        )
+        for uid, data in zip(chunk, responses):
+            if isinstance(data, FAIRsharingAuthError):
+                return f"Error looking up users: {data}"
+            if isinstance(data, Exception):
+                if "not found" in str(data).lower():
+                    not_found.append(uid)
+                else:
+                    logger.warning(f"Failed to fetch user {uid}: {data}")
+                    errors.append(f"{uid}: {data}")
+                continue
+            user = (data or {}).get("user")
+            if not user:
+                not_found.append(uid)
+                continue
+            maintained = [
+                {
+                    "id": r.get("id"),
+                    "name": r.get("name"),
+                    "abbreviation": r.get("abbreviation"),
+                    "registry": r.get("registry"),
+                    "type": r.get("type"),
+                    "status": r.get("status"),
+                }
+                for r in (user.get("maintainedRecords") or [])
+            ]
+            users.append(
+                {
+                    "id": user.get("id"),
+                    "username": user.get("username"),
+                    "orcid": user.get("orcid"),
+                    "orcid_url": (
+                        f"https://orcid.org/{user['orcid']}" if user.get("orcid") else None
+                    ),
+                    "deactivated": user.get("deactivated"),
+                    "maintained_record_count": len(maintained),
+                    "maintained_records": maintained if cap is None else maintained[:cap],
+                }
+            )
+
+    if output_format == "json":
+        return json.dumps(
+            {
+                "users": users,
+                "not_found_ids": not_found,
+                "failed": errors,
+                "records_shown_per_user": cap,
+            },
+            indent=2,
+        )
+
+    if not users:
+        msg = "No users found for the given IDs."
+        if errors:
+            msg += " Errors: " + "; ".join(errors)
+        return msg
+
+    lines = [f"# FAIRsharing Users ({len(users)} of {len(unique_ids)} found)", ""]
+    if not_found:
+        lines += [f"**Not found:** {', '.join(str(i) for i in not_found)}", ""]
+    if errors:
+        lines += [f"**Could not fetch:** {'; '.join(errors)}", ""]
+    for u in users:
+        lines.append(f"## {escape_md_table(u['username'] or '(no username)')} (user {u['id']})")
+        lines.append(f"- **ORCID:** {u['orcid_url'] or 'Not recorded'}")
+        lines.append(f"- **Account deactivated:** {'yes' if u['deactivated'] else 'no'}")
+        lines.append(f"- **Maintains:** {u['maintained_record_count']} record(s)")
+        if u["maintained_records"]:
+            lines += ["", "| ID | Name | Registry | Type | Status |", "|---|---|---|---|---|"]
+            for r in u["maintained_records"]:
+                name = r["name"] or ""
+                if r["abbreviation"]:
+                    name += f" ({r['abbreviation']})"
+                lines.append(
+                    f"| {r['id']} | {escape_md_table(name)} | {r['registry'] or ''} "
+                    f"| {r['type'] or ''} | {r['status'] or ''} |"
+                )
+            if len(u["maintained_records"]) < u["maintained_record_count"]:
+                lines.append(
+                    truncation_notice(
+                        len(u["maintained_records"]),
+                        u["maintained_record_count"],
+                        "maintained records",
+                        f"Call fairsharing_get_users with user_ids=[{u['id']}] alone "
+                        "for the full list.",
+                    )
+                )
+        lines.append("")
+    return "\n".join(lines)

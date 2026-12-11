@@ -243,3 +243,50 @@ RELATIONSHIP_INFLUENCE_WEIGHTS = {
     "deprecates": 0.2,
     "other": 0.2,
 }
+
+
+# ---------------------------------------------------------------------------
+# List-parameter limits. Each value is used for BOTH the tool's published schema
+# (pydantic max_length, which MCP clients see and enforce) and the in-code check,
+# so the two cannot disagree. They previously did: e.g. compare_multiple_records
+# advertised 50 IDs but rejected more than 10. TestListLimitSchemaMatchesCode
+# guards this.
+#
+# Values are the largest that fit two budgets, measured live (Dec 2026, 5 req/s,
+# cache off). Raise them only after re-measuring:
+#   - time:   <= ~60 s per call, half of the 120 s tool timeout in clients/;
+#   - output: <= ~60,000 characters in the larger format (JSON), under the
+#             25,000-token MCP output cap with margin.
+# Measured cost per item -> limit and which budget binds it:
+#   get_records_batch          1 call, ~1.0 KB JSON/record      -> 60  (output)
+#   compare_multiple_records   1 call, JSON grows ~n^2 (matrix) -> 35  (output)
+#   compare_databases_quality  1 call, ~0.65 KB JSON/db         -> 90  (output)
+#   compare_unified_quality    1.5 calls, ~0.5 s/record         -> 100 (time)
+#   assess_dmp_compliance      2 calls, ~0.8 KB JSON/db         -> 75  (output)
+#   find_compliant_standards   1 call per policy and per db     -> 75 + 75 (time)
+#   detect_policy_conflicts    1 call, ~1.0 KB JSON/policy      -> 55  (output)
+#   compare_subject_landscapes 4 calls, ~0.8 s/subject          -> 75  (time)
+#   compare_policies_by_country 1 call + up to max_per_country
+#       policy fetches per country, ~0.36 KB JSON/policy        -> 30 countries,
+#       and countries x max_per_country <= 150                  (time + output)
+#   analyze_graph_comprehensive 1 call per extra seed, small md  -> 50  (time)
+# ---------------------------------------------------------------------------
+MAX_BATCH_RECORDS = 60  # get_records_batch
+MAX_COMPARE_RECORDS = 35  # compare_multiple_records
+MAX_COMPARE_DB_QUALITY = 90  # compare_databases_quality
+MAX_COMPARE_UNIFIED = 100  # compare_unified_quality
+MAX_DMP_DATABASES = 75  # assess_dmp_compliance database_ids
+MAX_COMPLIANT_POLICIES = 75  # find_compliant_standards policy_ids
+MAX_COMPLIANT_DATABASES = 75  # find_compliant_standards database_ids
+MAX_CONFLICT_POLICIES = 55  # detect_policy_conflicts
+MAX_COMPARE_SUBJECTS = 75  # compare_subject_landscapes
+MAX_COMPARE_COUNTRIES = 30  # compare_policies_by_country countries
+MAX_POLICIES_PER_COUNTRY = 50  # compare_policies_by_country max_per_country
+MAX_COUNTRY_POLICY_FETCHES = 150  # compare_policies_by_country: countries x max_per_country
+MAX_GRAPH_EXTRA_SEEDS = 50  # analyze_graph_comprehensive additional_seed_ids
+# get_users: one request per user. The largest account measured (the FAIRsharing team
+# account) maintains 108 records, ~21k characters. A single user is listed in full; with
+# several, each user's records are capped at MAX_USER_RECORDS_SHOWN (count stays exact),
+# keeping 50 users well under the output budget.
+MAX_USER_LOOKUP = 50  # get_users user_ids
+MAX_USER_RECORDS_SHOWN = 10  # get_users: records listed per user when several are requested

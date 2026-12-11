@@ -10,11 +10,16 @@ from pydantic import Field
 from fairsharing_mcp import app, config, helpers
 from fairsharing_mcp.client import FAIRsharingError
 from fairsharing_mcp.constants import (
+    MAX_COMPARE_COUNTRIES,
+    MAX_CONFLICT_POLICIES,
+    MAX_COUNTRY_POLICY_FETCHES,
+    MAX_POLICIES_PER_COUNTRY,
     POLICY_COMPREHENSIVE_WEIGHTS,
     POLICY_MANDATE_FIELDS,
     POLICY_TYPES,
 )
 from fairsharing_mcp.formatters import (
+    ESTIMATE_NOTE,
     build_fairsharing_url,
     format_policy_detail,
     truncation_notice,
@@ -136,6 +141,7 @@ def _score_policy(record: dict) -> dict:
         "max": 10.0,
         "grade": grade,
         "components": components,
+        "score_note": ESTIMATE_NOTE.strip("_"),
         "confidence": confidence,
         "confidence_note": confidence_note,
     }
@@ -364,14 +370,28 @@ async def get_policy_details(
 )
 async def compare_policies_by_country(
     countries: Annotated[
-        list[str], Field(min_length=2, description="List of country names to compare")
+        list[str],
+        Field(
+            min_length=2,
+            max_length=MAX_COMPARE_COUNTRIES,
+            description=f"List of 2-{MAX_COMPARE_COUNTRIES} country names to compare",
+        ),
     ],
     policy_type: Annotated[
         str | None, Field(default=None, description="Policy type filter")
     ] = None,
     subject: Annotated[str | None, Field(default=None, description="Subject filter")] = None,
     max_per_country: Annotated[
-        int, Field(default=10, ge=1, le=50, description="Maximum results per country")
+        int,
+        Field(
+            default=10,
+            ge=1,
+            le=MAX_POLICIES_PER_COUNTRY,
+            description=(
+                f"Maximum policies per country (1-{MAX_POLICIES_PER_COUNTRY}); "
+                f"countries x max_per_country may not exceed {MAX_COUNTRY_POLICY_FETCHES}"
+            ),
+        ),
     ] = 10,
     output_format: Annotated[
         str,
@@ -392,19 +412,29 @@ async def compare_policies_by_country(
         countries: List of country names to compare (e.g., ["Ireland", "United Kingdom"])
         policy_type: Filter by policy type: "journal", "funder", "institution", "project", "society"
         subject: Filter by scientific subject (e.g., "Genomics")
-        max_per_country: Maximum policies to analyze per country (default: 10, max: 25)
+        max_per_country: Maximum policies to analyze per country (default: 10). The
+            number of countries times max_per_country is capped (see parameter schema).
         output_format: "markdown" (default) or "json" for structured data.
 
     Returns:
         Comparison matrix of mandate levels across countries
     """
     client = app.get_client()
-    max_per_country = min(max(1, max_per_country), 25)
+    # Previously the schema allowed 50 while this line silently clamped to 25.
+    max_per_country = min(max(1, max_per_country), MAX_POLICIES_PER_COUNTRY)
 
     if len(countries) < 2:
         return "Please provide at least 2 countries to compare."
-    if len(countries) > 10:
-        return "Please provide at most 10 countries to compare."
+    if len(countries) > MAX_COMPARE_COUNTRIES:
+        return f"Please provide at most {MAX_COMPARE_COUNTRIES} countries to compare."
+    # Cost is one search per country plus up to max_per_country policy fetches each.
+    if len(countries) * max_per_country > MAX_COUNTRY_POLICY_FETCHES:
+        return (
+            f"{len(countries)} countries x {max_per_country} policies per country exceeds "
+            f"the limit of {MAX_COUNTRY_POLICY_FETCHES} policies per call. Lower "
+            f"max_per_country to {max(1, MAX_COUNTRY_POLICY_FETCHES // len(countries))} or "
+            "compare fewer countries."
+        )
     if policy_type and policy_type not in POLICY_TYPES:
         return (
             f"Invalid policy_type '{policy_type}'. Valid types: {', '.join(sorted(POLICY_TYPES))}."
@@ -1482,6 +1512,7 @@ async def get_policy_quality_profile(
                     "confidence": pol_confidence,
                     "confidence_note": pol_confidence_note,
                     "components": components,
+                    "score_note": ESTIMATE_NOTE.strip("_"),
                 },
                 indent=2,
             )
@@ -1489,6 +1520,7 @@ async def get_policy_quality_profile(
         lines = [
             f"# Policy Quality Profile: {record.get('name')}",
             f"**Score:** {score:.1f}/10.0 (Grade: {grade})",
+            ESTIMATE_NOTE,
             f"**Confidence:** {pol_confidence} — {pol_confidence_note}",
             "",
             "_Scoring uses heuristic weights (mandates 4, coverage 4, recommendations 2) "
@@ -1528,7 +1560,12 @@ async def get_policy_quality_profile(
 )
 async def detect_policy_conflicts(
     policy_ids: Annotated[
-        list[int], Field(min_length=2, max_length=5, description="List of policy record IDs")
+        list[int],
+        Field(
+            min_length=2,
+            max_length=MAX_CONFLICT_POLICIES,
+            description=f"List of 2-{MAX_CONFLICT_POLICIES} policy record IDs",
+        ),
     ],
     output_format: Annotated[
         str,
@@ -1552,15 +1589,15 @@ async def detect_policy_conflicts(
     the strictest requirement.
 
     Args:
-        policy_ids: List of 2-5 policy record IDs to compare
+        policy_ids: Policy record IDs to compare (maximum given in the parameter schema)
 
     Returns:
         Conflict matrix with per-field comparison and actionable resolution hints
     """
     if len(policy_ids) < 2:
         return "Please provide at least 2 policy IDs to compare."
-    if len(policy_ids) > 5:
-        return "Please provide at most 5 policy IDs to compare."
+    if len(policy_ids) > MAX_CONFLICT_POLICIES:
+        return f"Please provide at most {MAX_CONFLICT_POLICIES} policy IDs to compare."
 
     try:
         # Fetch all policies

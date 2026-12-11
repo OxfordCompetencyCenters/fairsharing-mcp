@@ -9,8 +9,14 @@ from pydantic import Field
 
 from fairsharing_mcp import app, config, helpers
 from fairsharing_mcp.client import FAIRsharingAuthError, FAIRsharingError
-from fairsharing_mcp.constants import DATABASE_COMPREHENSIVE_WEIGHTS, DATABASE_FAIR_INDICATOR_FIELDS
+from fairsharing_mcp.constants import (
+    DATABASE_COMPREHENSIVE_WEIGHTS,
+    DATABASE_FAIR_INDICATOR_FIELDS,
+    MAX_COMPARE_DB_QUALITY,
+    MAX_COMPARE_UNIFIED,
+)
 from fairsharing_mcp.formatters import (
+    ESTIMATE_NOTE,
     build_fairsharing_url,
     compute_fair_score_detailed,
     extract_fair_indicators,
@@ -478,7 +484,12 @@ async def get_database_quality_profile(
 )
 async def compare_databases_quality(
     record_ids: Annotated[
-        list[int], Field(min_length=2, max_length=50, description="List of record IDs")
+        list[int],
+        Field(
+            min_length=2,
+            max_length=MAX_COMPARE_DB_QUALITY,
+            description=f"List of 2-{MAX_COMPARE_DB_QUALITY} database record IDs",
+        ),
     ],
     output_format: Annotated[
         str,
@@ -491,12 +502,12 @@ async def compare_databases_quality(
 ) -> str:
     """Compare FAIR quality indicators across multiple databases side by side.
 
-    Fetches FAIR indicator fields for 2-10 databases and shows them in a
+    Fetches FAIR indicator fields for several databases and shows them in a
     comparison matrix with per-database scores.
     FAIR quality indicators are available only for database records (API limitation).
 
     Args:
-        record_ids: List of 2-10 database record IDs to compare
+        record_ids: Database record IDs to compare (maximum given in the parameter schema)
         output_format: "markdown" (default) or "json" for structured data.
 
     Returns:
@@ -504,8 +515,8 @@ async def compare_databases_quality(
     """
     if len(record_ids) < 2:
         return "Please provide at least 2 database record IDs to compare."
-    if len(record_ids) > 10:
-        return "Please provide at most 10 database record IDs to compare."
+    if len(record_ids) > MAX_COMPARE_DB_QUALITY:
+        return f"Please provide at most {MAX_COMPARE_DB_QUALITY} database record IDs to compare."
 
     try:
         records = []
@@ -939,6 +950,7 @@ async def _compute_quality_for_record(record_id: int) -> dict:
         "confidence": confidence,
         "confidence_note": normalized["confidence_note"],
         "components": components,
+        "score_note": ESTIMATE_NOTE.strip("_"),
     }
 
 
@@ -994,6 +1006,7 @@ async def get_unified_quality_score(
             f"**Registry:** {result['registry']}",
             f"**Normalized Score:** {result['normalized_score']}/100 (Grade: {result['unified_grade']})",
             f"**Original Score:** {result['raw_score']:.1f}/{result['raw_max']:.0f}",
+            ESTIMATE_NOTE,
             f"**Confidence:** {result['confidence']} — {result['confidence_note']}",
             "",
             "## Scoring Breakdown",
@@ -1023,7 +1036,12 @@ async def get_unified_quality_score(
 )
 async def compare_unified_quality(
     record_ids: Annotated[
-        list[int], Field(min_length=2, max_length=50, description="List of record IDs")
+        list[int],
+        Field(
+            min_length=2,
+            max_length=MAX_COMPARE_UNIFIED,
+            description=f"List of 2-{MAX_COMPARE_UNIFIED} record IDs (any registry)",
+        ),
     ],
     output_format: Annotated[
         str,
@@ -1034,7 +1052,7 @@ async def compare_unified_quality(
         ),
     ] = "markdown",
 ) -> str:
-    """Compare 2-10 records of ANY registry type on a common 0-100 quality scale.
+    """Compare records of ANY registry type on a common 0-100 quality scale.
 
     Fetches each record, computes its registry-specific quality score, and normalizes
     all scores to a 0-100 scale for side-by-side comparison. Records can be a mix of
@@ -1044,7 +1062,7 @@ async def compare_unified_quality(
     and Policy scores measure different aspects of quality.
 
     Args:
-        record_ids: List of 2-10 record IDs (can mix registries)
+        record_ids: Record IDs, can mix registries (maximum given in the parameter schema)
         output_format: "markdown" (default) or "json"
 
     Returns:
@@ -1052,8 +1070,8 @@ async def compare_unified_quality(
     """
     if len(record_ids) < 2:
         return "Please provide at least 2 record IDs to compare."
-    if len(record_ids) > 10:
-        return "Please provide at most 10 record IDs to compare."
+    if len(record_ids) > MAX_COMPARE_UNIFIED:
+        return f"Please provide at most {MAX_COMPARE_UNIFIED} record IDs to compare."
 
     try:
         results = []
@@ -1358,6 +1376,7 @@ async def get_comprehensive_quality_profile(
                     "confidence": result["confidence"],
                     "confidence_note": result["confidence_note"],
                     "indicators": result["indicators"],
+                    "score_note": ESTIMATE_NOTE.strip("_"),
                 },
                 indent=2,
             )
@@ -1368,6 +1387,7 @@ async def get_comprehensive_quality_profile(
             f"**Registry:** {registry}",
             f"**Score:** {result['total_score']}/{result['max_score']} "
             f"({result['normalized_pct']}%) — Grade: **{result['grade']}**",
+            ESTIMATE_NOTE,
             f"**Confidence:** {result['confidence']} — {result['confidence_note']}",
             "",
         ]

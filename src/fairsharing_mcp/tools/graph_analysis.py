@@ -17,7 +17,10 @@ from pydantic import Field
 
 from fairsharing_mcp import app
 from fairsharing_mcp.client import FAIRsharingError
-from fairsharing_mcp.constants import RELATIONSHIP_INFLUENCE_WEIGHTS
+from fairsharing_mcp.constants import (
+    MAX_GRAPH_EXTRA_SEEDS,
+    RELATIONSHIP_INFLUENCE_WEIGHTS,
+)
 from fairsharing_mcp.formatters import escape_md_table, truncation_notice
 from fairsharing_mcp.graph_utils import (
     NodeInfo,
@@ -2292,7 +2295,11 @@ async def analyze_graph_comprehensive(
     ] = False,
     additional_seed_ids: Annotated[
         list[int] | None,
-        Field(default=None, max_length=20, description="Additional seed record IDs"),
+        Field(
+            default=None,
+            max_length=MAX_GRAPH_EXTRA_SEEDS,
+            description=f"Up to {MAX_GRAPH_EXTRA_SEEDS} additional seed record IDs",
+        ),
     ] = None,
     output_format: Annotated[
         str,
@@ -2337,6 +2344,11 @@ async def analyze_graph_comprehensive(
     top_n = min(max(1, top_n), 30)
 
     try:
+        # Previously the schema allowed 20 extra seeds and the code silently used the
+        # first 10. Reject instead of truncating, so the caller knows.
+        if additional_seed_ids and len(additional_seed_ids) > MAX_GRAPH_EXTRA_SEEDS:
+            return f"Please provide at most {MAX_GRAPH_EXTRA_SEEDS} additional seed IDs."
+
         graph = await fetch_and_parse_graph(record_id)
         if not graph:
             return f"No graph data available for record ID {record_id}."
@@ -2344,7 +2356,7 @@ async def analyze_graph_comprehensive(
         # Merge additional seed graphs if requested
         seed_count = 1
         if additional_seed_ids:
-            extra_ids = additional_seed_ids[:10]  # Cap at 10 extras
+            extra_ids = additional_seed_ids
             extra_graphs = await asyncio.gather(*[fetch_and_parse_graph(sid) for sid in extra_ids])
             valid_extras = [g for g in extra_graphs if g is not None]
             if valid_extras:

@@ -24,7 +24,20 @@ dependencies = [
     # unbounded floor meant a fresh `pip install` could silently pull it on deploy.
     "mcp[cli]>=1.28.1,<2.0.0",
     "httpx>=0.28.1,<1.0.0",
+    # WebSocket support for the combined deployment (fairsharing-serve proxies the
+    # Streamlit UI). Range matches Streamlit's own requirement (websockets<18).
+    "websockets>=15.0,<18.0",
     "python-dotenv>=1.2.2",
+]
+
+[project.optional-dependencies]
+# The Streamlit chat (clients/) and the optional fairsharing_ask tool. Install with
+# `uv sync --extra chat` or `pip install ".[chat]"`. openai-agents >= 0.27.0 is needed
+# with current openai releases: older agents builds token-usage details that newer
+# openai rejects ("InputTokensDetails cache_write_tokens Field required").
+chat = [
+    "streamlit>=1.40.0",
+    "openai-agents>=0.27.0",
 ]
 
 [tool.uv]
@@ -47,6 +60,7 @@ constraint-dependencies = [
 
 [project.scripts]
 fairsharing-mcp = "fairsharing_mcp.server:main"
+fairsharing-serve = "fairsharing_mcp.serve:main"
 
 [project.urls]
 Homepage = "https://github.com/fairsharing/fairsharing-mcp"

@@ -90,6 +90,14 @@ query GetRecord($id: ID!) {
             fairsharingRecord { id name abbreviation registry type status doi }
             recordAssocLabel
         }
+        organisationLinks {
+            relation
+            isLead
+            organisation { id name rorLink }
+            grant { id name }
+        }
+        # id + username only: maintainer email is account data, not record metadata.
+        maintainers { id username }
     }
 }
 """
@@ -409,6 +417,21 @@ query GetPolicyDetail($id: ID!) {
             fairsharingRecord { id name abbreviation registry type status doi }
             recordAssocLabel
         }
+    }
+}
+"""
+
+# Public profile fields ONLY. The API's User type also exposes email, graphqlKey (the
+# user's API key), role, firstName/lastName, saved searches and more: never add them here.
+# TestGetUsers.test_query_requests_only_safe_fields enforces this list.
+GET_USER_QUERY = """
+query GetUser($id: Int!) {
+    user(id: $id) {
+        id
+        username
+        orcid
+        deactivated
+        maintainedRecords { id name abbreviation registry type status }
     }
 }
 """

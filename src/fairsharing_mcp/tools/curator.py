@@ -151,6 +151,8 @@ async def audit_metadata_completeness(
         lines = [
             f"# Metadata Audit: {audit['name']}",
             f"**Registry:** {audit['registry']} | **Score:** {audit['score']:.1f}%",
+            "_Completeness score computed by this server from which metadata fields are "
+            "filled in; not a FAIRsharing rating._",
             "",
             "## Critical Issues (Missing Required Fields)",
         ]

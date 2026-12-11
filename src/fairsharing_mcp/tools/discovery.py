@@ -148,6 +148,17 @@ TOOL_CATALOG: list[tuple[str, str]] = [
         "fairsharing_get_comprehensive_quality_profile",
         "Detailed quality scoring with domain-specific indicators",
     ),
+    (
+        "fairsharing_list_associations",
+        "Complete, paginated relationships of a record (recommends, implements, ...)",
+    ),
+    ("fairsharing_aggregate_by_field", "Distribution of records by a field (status, country, ...)"),
+    ("fairsharing_get_records_by_organisation", "Records linked to an organisation"),
+    ("fairsharing_search_records_by_license", "Find records by licence"),
+    ("fairsharing_get_users", "Public profile and maintained records of users by ID"),
+    ("fairsharing_recommend_tools", "Recommend tools for a described task"),
+    ("fairsharing_list_skills", "List expert playbooks (skills) for answering questions well"),
+    ("fairsharing_get_skill", "Load one skill's step-by-step instructions"),
 ]
 
 # Synonym expansion for tool recommendation

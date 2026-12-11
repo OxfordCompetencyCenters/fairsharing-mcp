@@ -19,22 +19,23 @@
 
 ## 1. Executive Summary
 
-The FAIRsharing MCP Server is a Model Context Protocol (MCP) server that exposes the [FAIRsharing](https://fairsharing.org) GraphQL API as **96 structured tools** across **11 domain modules**. FAIRsharing is a curated registry of data standards, databases, and policies for the life sciences, used by researchers, funders, and journal publishers to discover and evaluate FAIR (Findable, Accessible, Interoperable, Reusable) resources.
+The FAIRsharing MCP Server is a Model Context Protocol (MCP) server that exposes the [FAIRsharing](https://fairsharing.org) GraphQL API as **100 structured tools** across **14 tool modules** (plus the optional `fairsharing_ask`). FAIRsharing is a curated registry of data standards, databases, and policies for the life sciences, used by researchers, funders, and journal publishers to discover and evaluate FAIR (Findable, Accessible, Interoperable, Reusable) resources.
 
 ### Key Metrics
 
 | Metric | Value |
 |--------|-------|
-| Total MCP tools | 96 |
-| Tool modules | 11 |
-| Supporting modules | 10 |
-| Lines of code (source) | 18,207 |
-| Lines of code (tests) | 7,781 |
-| Test count | 282 |
-| GraphQL query constants | 27 |
+| Total MCP tools | 100 (101 with `FAIRSHARING_ASK_ENABLED=true`) |
+| Tool modules | 14 |
+| Supporting modules | 13 |
+| Skills (`SKILL.md` playbooks) | 4 |
+| Lines of code (source) | 23,543 |
+| Lines of code (tests) | 9,995 |
+| Test count | 398 |
+| GraphQL query constants | 28 |
 | Graph algorithms | 8 (pure Python, no networkx) |
 | Python version | 3.10+ |
-| Dependencies | 3 (mcp, httpx, python-dotenv) |
+| Dependencies | 4 (mcp, httpx, websockets, python-dotenv); optional extra `chat` (streamlit, openai-agents>=0.27.0) for the chat UI and `fairsharing_ask` |
 
 ### Technology Stack
 
@@ -117,7 +118,7 @@ server.py
              ├── formatters.py     (output formatting, scoring)
              ├── helpers.py        (fallback fetchers, mandate extraction)
              ├── graph_utils.py    (ParsedGraph, merge, thread offloading)
-             ├── queries.py        (27 GraphQL query constants)
+             ├── queries.py        (28 GraphQL query constants)
              ├── constants.py      (validation sets, weights, thresholds)
              ├── config.py         (environment-based configuration)
              └── validation.py     (input sanitization)
@@ -127,8 +128,8 @@ server.py
 
 `app.py` must **never** import from `tools/`. All tool modules import `app.get_client()` at call time (not at import time). This enables:
 
-1. **Clean registration**: `tools/__init__.py` imports all 11 modules, triggering `@mcp.tool()` decorators
-2. **Single mock target**: All 282 tests patch one location — `fairsharing_mcp.app.get_client`
+1. **Clean registration**: `tools/__init__.py` imports all 12 modules, triggering `@mcp.tool()` decorators
+2. **Single mock target**: Every test that reaches the API patches one location — `fairsharing_mcp.app.get_client` (four input-validation tests do not patch it; see 10.6)
 3. **No import cycles**: The `_compute_quality_for_record()` helper lives in `tools/quality.py` (not `helpers.py`) specifically to avoid a tools → helpers → tools dependency cycle
 
 ### 2.4 STDIO Protocol Constraint
@@ -341,9 +342,9 @@ Auth:   X-GraphQL-Key header
 Method: POST (JSON body with query + variables)
 ```
 
-### 4.2 Query Constants (`queries.py` — 425 lines)
+### 4.2 Query Constants (`queries.py` — 437 lines)
 
-The server defines 27 GraphQL query constants, grouped by domain:
+The server defines 28 GraphQL query constants, grouped by domain:
 
 #### Record Queries
 
@@ -356,6 +357,7 @@ The server defines 27 GraphQL query constants, grouped by domain:
 | `MULTI_TAG_FILTER_QUERY` | `multiTagFilter` | FAIR indicators, boolean flags, subjects, domains; **returns flat list** (not paginated) |
 | `GET_GRAPH_QUERY` | `fairsharingGraph` | Raw JSON graph data (nodes + edges) |
 | `GET_RECORD_TYPES_QUERY` | `recordTypes` | Record type definitions per registry |
+| `GET_USER_QUERY` | `user` | Public profile only: id, username, orcid, deactivated, maintained records. Never email, graphqlKey, role or names |
 
 #### Taxonomy Queries
 
@@ -409,12 +411,12 @@ The server defines 27 GraphQL query constants, grouped by domain:
 
 ## 5. Tool Modules — Complete Reference
 
-All 96 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
+All tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 - Returns `str` (either markdown or JSON)
 - Accepts `output_format: str = "markdown"` parameter
 - Calls `app.get_client()` at invocation time (not import time)
 
-### 5.1 Search Tools — `search.py` (964 lines, 6 tools)
+### 5.1 Search Tools — `search.py` (1,459 lines, 6 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
@@ -425,85 +427,87 @@ All 96 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 | 5 | `advanced_filter_records` | query, registry, record_type, status, subjects, domains, taxonomies, user_defined_tags, is_recommended, is_approved, is_maintained, has_publication, is_implemented, uses_persistent_identifier, has_preservation_policy, has_resource_sustainability, data_access, data_curation, data_deposition_condition, citation_to_publications, data_contact_info, data_versioning, recommends_database, recommends_standard, page, per_page, output_format | All `multiTagFilter` parameters exposed |
 | 6 | `search_by_doi` | doi, output_format | DOI lookup with URL normalization (handles doi.org URLs and fairsharing.org URLs) |
 
-### 5.2 Record Tools — `records.py` (793 lines, 7 tools)
+### 5.2 Record Tools — `records.py` (1,587 lines, 9 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 7 | `get_record` | record_id, output_format | Full record detail |
-| 8 | `get_record_graph` | record_id, summary_mode, output_format | Parse and analyze record's knowledge graph |
-| 9 | `get_record_types` | bypass_cache, output_format | List all record types per registry |
-| 10 | `filter_records_by_date` | query, min_year, max_year, registry, limit, use_updated_at, max_scan, output_format | Client-side date filtering with configurable scan depth |
-| 11 | `get_records_batch` | record_ids (2–50), output_format | Bulk fetch multiple records by ID |
-| 12 | `find_referencing_records` | record_id, relationship, registry, output_format | Reverse lookup: who references this record? |
-| 13 | `resolve_identifier` | identifier, output_format | Resolve a FAIRsharing DOI, URL, or abbreviation to a record ID and canonical URL |
+| 7 | `get_record` | record_id, output_format | Full record detail. Also returns maintainers (id/username), organisations with relation / lead / ROR / grant, and from the `metadata` blob: support links, data access points & processes, associated tools, certifications & badges, cross-references, contacts, deprecation. Both formats carry the same data (shared `formatters.extract_record_details()`); empty categories are `[]` in JSON and listed in a markdown "Not recorded" line |
+| 8 | `list_associations` | record_id, direction, label, registry, page, per_page, output_format | Complete, paginated list of a record's associations with exact `recordAssocLabel` labels (the API returns all associations in one response; pagination is client-side) |
+| 9 | `get_record_graph` | record_id, summary_mode, output_format | Parse and analyze record's knowledge graph |
+| 10 | `get_record_types` | bypass_cache, output_format | List all record types per registry |
+| 11 | `filter_records_by_date` | query, min_year, max_year, registry, limit, use_updated_at, max_scan, output_format | Client-side date filtering with configurable scan depth |
+| 12 | `get_records_batch` | record_ids (2–60), output_format | Bulk fetch multiple records by ID, with `maintainer_count` / `maintainer_ids` per record |
+| 13 | `find_referencing_records` | record_id, relationship, registry, output_format | Reverse lookup: who references this record? |
+| 14 | `resolve_identifier` | identifier, output_format | Resolve a FAIRsharing DOI, URL, or abbreviation to a record ID and canonical URL |
+| 15 | `get_users` | user_ids (1–50), output_format | Public profile of FAIRsharing users by ID (username, ORCID, deactivated flag) and the records each maintains. One user: full list; several: 10 records each with exact `maintained_record_count`. Never retrieves email or other account data |
 
-### 5.3 Taxonomy Tools — `taxonomy.py` (811 lines, 11 tools)
-
-| # | Tool | Parameters | Summary |
-|---|------|-----------|---------|
-| 13 | `list_subjects` | page, per_page, bypass_cache, output_format | Paginated subject listing |
-| 14 | `search_subjects` | query, output_format | Subject text search |
-| 15 | `get_subject` | subject_id, output_format | Subject detail with hierarchy (parents, children, ancestors) |
-| 16 | `list_domains` | page, per_page, bypass_cache, output_format | Paginated domain listing |
-| 17 | `search_domains` | query, output_format | Domain text search |
-| 18 | `get_domain` | domain_id, output_format | Domain detail with hierarchy |
-| 19 | `list_taxonomies` | page, per_page, bypass_cache, output_format | Paginated species taxonomy listing |
-| 20 | `search_taxonomies` | query, output_format | Taxonomy text search |
-| 21 | `browse_subject_hierarchy` | output_format | Full hierarchical subject tree |
-| 22 | `analyze_subject_landscape` | subject, include_deprecated, output_format | Resource distribution for a subject across registries |
-| 23 | `analyze_taxonomy_landscape` | taxonomies, output_format | Compare resource coverage across species |
-
-### 5.4 Organisation Tools — `organisations.py` (683 lines, 6 tools)
+### 5.3 Taxonomy Tools — `taxonomy.py` (1,004 lines, 11 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 24 | `list_organisations` | page, per_page, bypass_cache, output_format | Paginated organisation listing |
-| 25 | `search_organisations` | query, output_format | Organisation text search |
-| 26 | `get_records_by_organisation` | organisation, registry, page, per_page, output_format | Records linked to an organisation |
-| 27 | `list_countries` | page, per_page, bypass_cache, output_format | Country listing |
-| 28 | `analyze_country_landscape` | country, subject, include_deprecated, output_format | Single country's FAIRsharing profile |
-| 29 | `analyze_regional_distribution` | regions, subject, output_format | Compare resource counts across countries |
+| 16 | `list_subjects` | page, per_page, bypass_cache, output_format | Paginated subject listing |
+| 17 | `search_subjects` | query, output_format | Subject text search |
+| 18 | `get_subject` | subject_id, output_format | Subject detail with hierarchy (parents, children, ancestors) |
+| 19 | `list_domains` | page, per_page, bypass_cache, output_format | Paginated domain listing |
+| 20 | `search_domains` | query, output_format | Domain text search |
+| 21 | `get_domain` | domain_id, output_format | Domain detail with hierarchy |
+| 22 | `list_taxonomies` | page, per_page, bypass_cache, output_format | Paginated species taxonomy listing |
+| 23 | `search_taxonomies` | query, output_format | Taxonomy text search |
+| 24 | `browse_subject_hierarchy` | output_format | Full hierarchical subject tree |
+| 25 | `analyze_subject_landscape` | subject, include_deprecated, output_format | Resource distribution for a subject across registries |
+| 26 | `analyze_taxonomy_landscape` | taxonomies, output_format | Compare resource coverage across species |
 
-### 5.5 Standards Tools — `standards.py` (1,788 lines, 10 tools)
+### 5.4 Organisation Tools — `organisations.py` (791 lines, 6 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 30 | `find_standards_for_database` | record_id, output_format | Standards used/implemented by a database |
-| 31 | `find_databases_for_standard` | record_id, countries, output_format | Databases implementing a standard |
-| 32 | `analyze_standard_adoption` | record_id, output_format | Adoption breakdown by registry type |
-| 33 | `get_standard_quality_profile` | record_id, output_format | Detailed quality scoring (0–10) with component breakdown |
-| 34 | `compute_maturity_index` | subjects, min_adoption, damping, output_format | Platform-wide Standard Maturity Index with configurable weights |
-| 35 | `find_emerging_standards` | subject, max_age_years, output_format | 3-category classification: emerging, recently-created-unadopted, old-unadopted |
-| 36 | `find_endorsed_but_unadopted` | subjects, output_format | Standards recommended by policies but not implemented by databases |
+| 27 | `list_organisations` | page, per_page, bypass_cache, output_format | Paginated organisation listing |
+| 28 | `search_organisations` | query, output_format | Organisation text search |
+| 29 | `get_records_by_organisation` | organisation, registry, page, per_page, output_format | Records linked to an organisation |
+| 30 | `list_countries` | page, per_page, bypass_cache, output_format | Country listing |
+| 31 | `analyze_country_landscape` | country, subject, include_deprecated, output_format | Single country's FAIRsharing profile |
+| 32 | `analyze_regional_distribution` | regions, subject, output_format | Compare resource counts across countries |
+
+### 5.5 Standards Tools — `standards.py` (1,936 lines, 7 tools)
+
+| # | Tool | Parameters | Summary |
+|---|------|-----------|---------|
+| 33 | `find_standards_for_database` | record_id, output_format | Standards used/implemented by a database |
+| 34 | `find_databases_for_standard` | record_id, countries, output_format | Databases implementing a standard |
+| 35 | `analyze_standard_adoption` | record_id, output_format | Adoption breakdown: databases split by relationship (implements / outputs / related) with distinct counts, policies, collections, standards |
+| 36 | `get_standard_quality_profile` | record_id, output_format | Detailed quality scoring (0–10) with component breakdown |
+| 37 | `compute_maturity_index` | subjects, min_adoption, damping, output_format | Platform-wide Standard Maturity Index with configurable weights |
+| 38 | `find_emerging_standards` | subject, max_age_years, output_format | 3-category classification: emerging, recently-created-unadopted, old-unadopted |
+| 39 | `find_endorsed_but_unadopted` | subjects, output_format | Standards recommended by policies but not implemented by databases |
 | 37–39 | *(3 additional tools)* | | Standard trends and analysis |
 
-### 5.6 Quality Tools — `quality.py` (1,148 lines, 8 tools)
+### 5.6 Quality Tools — `quality.py` (1,407 lines, 7 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
 | 40 | `assess_database_indicators` | query, subjects, domains, data_access, data_curation, ..., output_format | Find databases matching specific FAIR indicator criteria |
 | 41 | `get_database_quality_profile` | record_id, output_format | Individual database FAIR indicator scorecard |
-| 42 | `compare_databases_quality` | record_ids, output_format | Side-by-side FAIR score comparison |
+| 42 | `compare_databases_quality` | record_ids (2–90), output_format | Side-by-side FAIR score comparison |
 | 43 | `rank_databases_by_quality` | subjects, domains, countries, max_results, output_format | Ranked databases by FAIR quality score |
 | 44 | `get_unified_quality_score` | record_id, output_format | Any record type → normalized 0–100 score |
-| 45 | `compare_unified_quality` | record_ids (2–10), output_format | Cross-registry quality comparison on unified 0–100 scale |
+| 45 | `compare_unified_quality` | record_ids (2–100), output_format | Cross-registry quality comparison on unified 0–100 scale |
 | 46 | `get_comprehensive_quality_profile` | record_id, output_format | Domain-specific comprehensive scoring with weighted components |
 
 *Private helper:* `_compute_quality_for_record(record_id)` — dispatches to the appropriate registry scorer, normalizes to 0–100. Lives in `quality.py` (not `helpers.py`) to avoid circular import.
 
-### 5.7 Policy Tools — `policies.py` (1,628 lines, 8 tools)
+### 5.7 Policy Tools — `policies.py` (1,784 lines, 7 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
 | 47 | `get_policy_details` | record_id, output_format | Full policy with mandate extraction |
-| 48 | `compare_policies_by_country` | countries, policy_type, subject, max_per_country, output_format | Cross-country policy comparison with mandate aggregation |
+| 48 | `compare_policies_by_country` | countries (2–30), policy_type, subject, max_per_country (1–50; countries × max_per_country ≤ 150), output_format | Cross-country policy comparison with mandate aggregation |
 | 49 | `analyze_policy_mandates` | countries, subject, policy_type, max_policies, output_format | Mandate level distribution across filtered policy set |
 | 50 | `trace_policy_impact` | policy_id, output_format | Transitive impact: policy → standards → databases |
 | 51 | `find_policy_gaps` | policy_ids, output_format | Identify missing mandate coverage areas |
 | 52 | `get_policy_quality_profile` | record_id, output_format | Policy quality scoring (0–10) with component breakdown |
-| 53 | `detect_policy_conflicts` | policy_ids (2–5), output_format | Compare policies across 11 mandate/coverage/timing fields with severity ratings |
+| 53 | `detect_policy_conflicts` | policy_ids (2–55), output_format | Compare policies across 11 mandate/coverage/timing fields with severity ratings |
 
-### 5.8 Graph Tools — `graph.py` (1,026 lines, 7 tools)
+### 5.8 Graph Tools — `graph.py` (1,194 lines, 7 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
@@ -515,7 +519,7 @@ All 96 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 | 59 | `trace_influence_chain` | record_id, max_depth, output_format | BFS relationship traversal tracking chains by depth |
 | 60 | `detect_circular_dependencies` | record_id, output_format | Cycle detection in the relationship graph |
 
-### 5.9 Graph Analysis Tools — `graph_analysis.py` (2,746 lines, 13 tools)
+### 5.9 Graph Analysis Tools — `graph_analysis.py` (3,039 lines, 13 tools)
 
 *See [Section 6: Graph Analysis Engine](#6-graph-analysis-engine) for detailed algorithm documentation.*
 
@@ -530,58 +534,101 @@ All 96 tools are async functions decorated with `@app.mcp.tool()`. Every tool:
 | 67 | `find_dependency_clusters` | record_id, output_format | Tarjan's SCC | Strongly connected components |
 | 68 | `find_cross_graph_path` | record_id_a, record_id_b, output_format | Merge + Dijkstra | Paths across two neighborhoods |
 | 69 | `analyze_path_criticality` | record_id_1, record_id_2, output_format | Dijkstra + Brandes | Critical node identification |
-| 70 | `analyze_graph_comprehensive` | record_id, additional_seed_ids, output_format | Combined | PageRank + communities + centrality in one call |
+| 70 | `analyze_graph_comprehensive` | record_id, additional_seed_ids (≤50), output_format | Combined | PageRank + communities + centrality in one call |
 | 71 | `find_path_across_graphs` | record_ids, output_format | Multi-merge + Dijkstra | Paths across N neighborhoods |
 | 72 | `explore_expanded_graph` | record_id, depth (1–3), max_seeds, output_format | Multi-hop BFS + merge | Progressive graph expansion |
 | 73 | `build_topic_graph` | subject, registry, max_seeds, output_format | Search + merge + analyze | Topic-level aggregate graph |
 
-### 5.10 Comparison Tools — `comparison.py` (1,858 lines, 12 tools)
+### 5.10 Comparison Tools — `comparison.py` (2,062 lines, 9 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
 | 74 | `compare_records` | record_id_1, record_id_2, output_format | Side-by-side: shared/unique subjects, domains, taxonomies, orgs |
-| 75 | `compare_multiple_records` | record_ids (2–10), output_format | Multi-record comparison matrix |
-| 76 | `compare_subject_landscapes` | subjects, include_deprecated, output_format | Registry distribution comparison across subjects |
+| 75 | `compare_multiple_records` | record_ids (2–35), output_format | Multi-record comparison matrix |
+| 76 | `compare_subject_landscapes` | subjects (2–75), include_deprecated, output_format | Registry distribution comparison across subjects |
 | 77 | `analyze_deprecation_impact` | record_id, output_format | Downstream impact of deprecation |
 | 78 | `check_policy_database_compliance` | policy_id, database_ids, output_format | Standards compliance per database |
 | 79 | `compare_collections` | collection_ids, output_format | Collection content overlap (Jaccard similarity) |
-| 80 | `find_compliant_standards` | policy_ids, database_ids, output_format | Multi-policy multi-database standards intersection |
-| 81 | `assess_dmp_compliance` | policy_id, database_ids, output_format | Full DMP compliance workflow with gap analysis and recommendations |
+| 80 | `find_compliant_standards` | policy_ids (2–75), database_ids (≤75), output_format | Multi-policy multi-database standards intersection |
+| 81 | `assess_dmp_compliance` | policy_id, database_ids (1–75), output_format | Full DMP compliance workflow with gap analysis and recommendations |
 | 82 | `analyze_transitive_impact` | record_id, max_depth (1–5), output_format | Multi-hop BFS impact analysis (capped at 100 API calls) |
 | 83–85 | *(3 additional tools)* | | Cross-record analysis |
 
-### 5.11 Discovery Tools — `discovery.py` (2,020 lines, 14 tools)
+### 5.11 Discovery Tools — `discovery.py` (2,374 lines, 14 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 86 | `recommend_tools` | query, max_suggestions, output_format | Token-based tool recommendation with synonym expansion |
-| 87 | `suggest_workflow` | intent, output_format | Multi-step workflow template matching (7 templates) |
-| 88 | `find_orphan_records` | registry, orphan_type, subjects, countries, min_year, max_year, max_results, output_format | Find unconnected records |
-| 89 | `search_publications` | query, output_format | Publication search |
-| 90 | `get_registries` | output_format | Registry types and descriptions |
-| 91 | `aggregate_by_field` | field, status, max_values, output_format | Record counts by dimension (registry, subject, domain, country) |
-| 92 | `list_licences` | page, per_page, output_format | Available licences |
-| 93 | `get_statistics` | detailed, output_format | Platform-level statistics |
-| 94 | `suggest_related_resources` | record_id, output_format | Find similar records by shared metadata |
-| 95 | `find_databases_by_standard` | standard_id, standard_name, max_results, output_format | Reverse lookup: databases implementing a standard |
-| 96 | `suggest_graph_starting_points` | query, registry, subjects, max_candidates, output_format | Rank records by graph richness for analysis |
-| 97 | `find_deprecated_resources` | query, registry, output_format | 3-tier progressive fallback for deprecated records |
-| 98 | `check_api_health` | output_format | API key + connectivity + response time verification |
-| 99 | `explain_fairsharing` | topic, output_format | Static reference docs (6 topics, no API call) |
+| 83 | `recommend_tools` | query, max_suggestions, output_format | Token-based tool recommendation with synonym expansion |
+| 84 | `suggest_workflow` | intent, output_format | Multi-step workflow template matching (7 templates) |
+| 85 | `find_orphan_records` | registry, orphan_type, subjects, countries, min_year, max_year, max_results, output_format | Find unconnected records |
+| 86 | `search_publications` | query, output_format | Publication search |
+| 87 | `get_registries` | output_format | Registry types and descriptions |
+| 88 | `aggregate_by_field` | field, status, max_values, output_format | Record counts by dimension (registry, subject, domain, country) |
+| 89 | `list_licences` | page, per_page, output_format | Available licences |
+| 90 | `get_statistics` | detailed, output_format | Platform-level statistics |
+| 91 | `suggest_related_resources` | record_id, output_format | Find similar records by shared metadata |
+| 92 | `find_databases_by_standard` | standard_id, standard_name, max_results, output_format | Reverse lookup: databases implementing a standard |
+| 93 | `suggest_graph_starting_points` | query, registry, subjects, max_candidates, output_format | Rank records by graph richness for analysis |
+| 94 | `find_deprecated_resources` | query, registry, output_format | 3-tier progressive fallback for deprecated records |
+| 95 | `check_api_health` | output_format | API key + connectivity + response time verification |
+| 96 | `explain_fairsharing` | topic, output_format | Static reference docs (6 topics, no API call) |
 
 **Static data structures in discovery.py:**
 - `TOOL_CATALOG`: ~100 entries of `(tool_name, description)` for keyword matching
 - `TOOL_SYNONYMS`: 12 synonym groups for query expansion
 - `WORKFLOW_TEMPLATES`: 7 predefined multi-step workflows
 
-### 5.12 Curator Tools — `curator.py` (321 lines, 2 tools)
+### 5.12 Curator Tools — `curator.py` (367 lines, 2 tools)
 
 | # | Tool | Parameters | Summary |
 |---|------|-----------|---------|
-| 100 | `audit_metadata_completeness` | record_id, output_format | Single-record metadata audit scorecard |
-| 101 | `batch_audit_metadata` | query, registry, limit (2–100), min_year, max_year, output_format | Bulk metadata audit with failure tracking |
+| 97 | `audit_metadata_completeness` | record_id, output_format | Single-record metadata audit scorecard |
+| 98 | `batch_audit_metadata` | query, registry, limit (2–100), min_year, max_year, output_format | Bulk metadata audit with failure tracking |
 
 *Private helper:* `_audit_record_completeness(record)` — registry-specific completeness checklists.
+
+### 5.13 Skill Tools — `skills.py` (2 tools) and `skill_library.py`
+
+| # | Tool | Parameters | Summary |
+|---|------|-----------|---------|
+| 99 | `list_skills` | output_format | Index of the bundled skills: name, when to use, specialist tools |
+| 100 | `get_skill` | name, output_format | One skill's playbook (Markdown body of its `SKILL.md`) |
+
+Skills live in `src/fairsharing_mcp/skills/<name>/SKILL.md` (Agent Skills format: front
+matter `name`, `description`, `allowed-tools`, then Markdown). `skill_library.py` parses
+them (`load_skills`, `get_skill`), renders the always-visible index (`skills_index`) and
+defines `CORE_TOOLS`, the chat's slim starting toolset. They are the single source of
+procedural guidance for every consumer:
+
+| Consumer | How it gets skills |
+|----------|--------------------|
+| Streamlit chat / REPL (`clients/providers/openai_agents.py`) | Index in the system prompt; a local `load_skill` function tool; with `CHAT_TOOLSET=slim` the MCP `tool_filter` shows `CORE_TOOLS` plus the `allowed-tools` of loaded skills (re-evaluated every turn). The server's own skill tools are hidden from the chat. |
+| Any MCP client (Claude, VS Code, Copilot Studio) | `FAIRSHARING_INSTRUCTIONS` tells the model to call `fairsharing_list_skills` / `fairsharing_get_skill` |
+| `fairsharing_ask` | Same index and `load_skill`, slim toolset, in-process |
+
+The OpenAI Agents SDK does **not** pass MCP server `instructions` to the model, so guidance
+added only to `FAIRSHARING_INSTRUCTIONS` never reaches our own chat; that is why the chat
+carries the skills index itself.
+
+Computed scores and grades (FAIR score, unified/comprehensive quality, standard and policy
+quality profiles, adoption health, metadata completeness) are printed with
+`formatters.ESTIMATE_NOTE` next to them, and JSON carries `score_note`. In graded tests
+models quoted these as FAIRsharing's own ratings when the caveat sat at the end.
+
+### 5.14 Ask Tool — `ask.py` (1 tool, optional)
+
+| # | Tool | Parameters | Summary |
+|---|------|-----------|---------|
+| 101 | `ask` | question (3–4000 chars) | Our own agent answers the whole question: loads skills, calls this server's tools in-process, returns a direct answer, table, caveats and record links |
+
+Registered only when `FAIRSHARING_ASK_ENABLED=true` and `openai-agents` is installed. It
+uses `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `LLM_MODEL` (default `openai/chat-latest`) via
+the Responses API. Tools are called with `app.mcp.call_tool`, so the agent shares the
+server's cache and 5 req/s budget. The agent never sees `fairsharing_ask` itself. Limits:
+`FAIRSHARING_ASK_TIMEOUT_SECONDS` (default 100, below Copilot Studio's 120 s),
+`FAIRSHARING_ASK_MAX_CONCURRENCY` (default 2) and `FAIRSHARING_ASK_MAX_TURNS` (default 30).
+Every call logs its outcome, seconds, model calls, tokens and skills to stderr. Measured
+live: 17 s and about 76k tokens for a three-skill curation question.
 
 ---
 
@@ -750,7 +797,7 @@ Tier 3: Unified Scoring (cross-registry)
 
 ## 8. Output Format System
 
-All 96 tools support dual output via the `output_format` parameter:
+All tools support dual output via the `output_format` parameter:
 
 ### 8.1 Markdown Output (default)
 
@@ -808,6 +855,11 @@ async def some_tool(record_id: int, output_format: str = "markdown") -> str:
 | `FAIRSHARING_DISPLAY_MAX_CHILDREN` | No | 30 | Max hierarchy children |
 | `FAIRSHARING_DISPLAY_MAX_RECOMMENDED` | No | 30 | Max recommended items |
 | `FAIRSHARING_DISPLAY_MAX_DESCRIPTION_CHARS` | No | 300 | Description character limit |
+| `CHAT_TOOLSET` | No | `slim` | Chat clients: `slim` (core tools + skill-unlocked tools) or `full` |
+| `FAIRSHARING_ASK_ENABLED` | No | off | `true` registers `fairsharing_ask` |
+| `FAIRSHARING_ASK_TIMEOUT_SECONDS` | No | 100 | Time budget per `fairsharing_ask` call (10–600) |
+| `FAIRSHARING_ASK_MAX_CONCURRENCY` | No | 2 | Simultaneous `fairsharing_ask` calls (1–16) |
+| `FAIRSHARING_ASK_MAX_TURNS` | No | 30 | Model turns per `fairsharing_ask` call (3–60) |
 
 ### 9.2 Client Defaults
 
@@ -840,13 +892,13 @@ async def some_tool(record_id: int, output_format: str = "markdown") -> str:
 | Test file | `tests/test_server.py` |
 | Shared fixtures | `tests/conftest.py` |
 | Test class | `TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase)` |
-| Total tests | 282 |
-| Test runner | `python -m pytest tests/test_server.py` |
-| CI/CD | GitHub Actions → Azure Web App |
+| Total tests | 398 |
+| Test runner | pytest (not a declared dependency — see 10.6) |
+| CI | GitHub CodeQL default setup only; the test suite is **not** run in CI |
 
 ### 10.2 Universal Mock Pattern
 
-Every test patches the single dependency injection point:
+Every test that reaches the API patches the single dependency injection point (the four exceptions are listed in 10.6):
 
 ```python
 @patch("fairsharing_mcp.app.get_client")
@@ -903,17 +955,45 @@ self.assertIn("60.0%", result)          # Score computation
 
 This approach tolerates layout changes while catching logic regressions.
 
+### 10.5a List-parameter limits
+
+Every list-parameter limit lives in `constants.py` (`MAX_*`) and is used for both the
+published schema (`maxItems` / `maximum`, which MCP clients enforce) and the in-code
+check. `TestListLimitSchemaMatchesCode` fails if they diverge. Before this, several
+schemas advertised more than the code accepted (e.g. 50 vs 10), and two silently cut
+input short (graph seeds to 10, `max_per_country` to 25).
+
+Values are the largest that fit two budgets, measured against the live API (Dec 2026,
+5 req/s, cache off): **≤ ~60 s per call** (half the 120 s tool timeout in `clients/`) and
+**≤ ~60,000 characters** in the larger output format (under the 25,000-token MCP output
+cap). At the limits, measured: 15–50 s, ≤ 17,100 tokens (o200k proxy). The rationale per
+tool is in the comment above the constants. Re-measure before raising any limit.
+
 ### 10.6 Running Tests
 
+pytest is **not** declared in `pyproject.toml` or `requirements.txt`, so the project
+virtual environment (`.venv`, created by `uv sync`) does not contain it. A bare
+`python -m pytest` only works if the `python` on your PATH has both pytest and this
+package installed; otherwise it fails with `No module named pytest` or
+`No module named 'fairsharing_mcp'`. The reliable form adds pytest for the run only:
+
+**`FAIRSHARING_API_KEY` must be set (any value).** Four tests call `app.get_client()`
+without patching it, so they fail with *"FAIRSHARING_API_KEY environment variable is not
+set"* when no key is available: `test_compare_policies_by_country_too_few`,
+`test_search_organisations_empty_query`, `test_search_subjects_empty_query`,
+`test_suggest_graph_starting_points_clamping`. A local `.env` satisfies this (`app.py`
+calls `load_dotenv()`); in a fresh clone or CI use `FAIRSHARING_API_KEY=dummy`. No test
+makes a real network call.
+
 ```bash
-# Full suite
-python -m pytest tests/test_server.py
+# Full suite (expected: 398 passed)
+uv run --with pytest python -m pytest tests/test_server.py
 
 # Single test
-python -m pytest tests/test_server.py::TestFAIRsharingServer::test_search_records -v
+uv run --with pytest python -m pytest tests/test_server.py::TestFAIRsharingServer::test_search_records -v
 
 # By keyword
-python -m pytest tests/test_server.py -k "pagerank" -v
+uv run --with pytest python -m pytest tests/test_server.py -k "pagerank" -v
 
 # Lint + format
 ruff check src/ tests/
@@ -933,8 +1013,14 @@ uv sync
 # Run the MCP server (stdio transport — typically launched by MCP client)
 uv run fairsharing-mcp
 
+# Or as a remote HTTP MCP endpoint (/mcp on FASTMCP_HOST:FASTMCP_PORT, default 0.0.0.0:8000)
+MCP_TRANSPORT=streamable-http uv run fairsharing-mcp
+
 # Or via Python entry point
 python -m fairsharing_mcp.server
+
+# Or chat UI at / and MCP endpoint at /mcp together on one port (what Azure runs)
+uv run --with streamlit --with openai-agents fairsharing-serve
 ```
 
 ### 11.1a Streamlit Chat UI
@@ -983,9 +1069,9 @@ clients/
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `LLM_PROVIDER` | `openai_agents` | Provider to use |
+| `LLM_PROVIDER` | `openai` | Provider to use (`openai` is the only one implemented) |
 | `OPENAI_API_KEY` | — | OpenAI API key (required for openai_agents) |
-| `OPENAI_MODEL` | `gpt-4o` | Model name |
+| `LLM_MODEL` | `openai/chat-latest` | Model id; must be served by `OPENAI_BASE_URL` (check `GET <base>/models`) |
 | `FAIRSHARING_MCP_COMMAND` | `uv` | Command to launch MCP server |
 | `FAIRSHARING_API_KEY` | — | Passed to the MCP subprocess |
 | `CONVERSATION_LOG_DIR` | `logs/conversations/` | Where to write conversation logs |
@@ -1008,14 +1094,141 @@ Add to your MCP client's configuration (e.g., Claude Desktop `claude_desktop_con
 }
 ```
 
-### 11.3 CI/CD Pipeline
+### 11.3 Deployment and CI
 
-**GitHub Actions** (`.github/workflows/main_fairsharing.yml`):
+There are **no GitHub Actions workflows** in the repository. The earlier workflows were
+removed: `.github/workflows/deploy.yml` in commit `87f9383` ("Remove manual workflow, using
+Deployment Center") and `.github/workflows/main_fairsharing.yml` in commit `3251681`.
 
-1. **Build job**: Checkout → Python 3.14 → venv + install → upload artifact
-2. **Deploy job**: Download artifact → deploy to Azure Web App (production slot)
+- **Deployment** is configured in Azure App Service **Deployment Center** (outside this
+  repository). The App Service build (Oryx) installs dependencies and runs `startup.sh`.
+- **`startup.sh`** installs `requirements.txt` and the package, then runs
+  `python -m fairsharing_mcp.serve` (see 11.3b). By default this serves **both** the chat UI
+  and the MCP endpoint from one App Service on port 8000.
+- **CI checks:** GitHub CodeQL *default setup* (configured in the repository settings, not
+  a workflow file) runs on pull requests. **Nothing runs the test suite or ruff
+  automatically** — run them locally before merging (see 10.6).
 
-Triggers: Push to `main` or manual `workflow_dispatch`.
+### 11.3b Combined deployment (`fairsharing_mcp/serve.py`)
+
+One command deploys both services. `DEPLOY_MODE` (an App Service application setting)
+selects what is served:
+
+| `DEPLOY_MODE` | `/` | `/mcp` | Equivalent before this change |
+|---|---|---|---|
+| `both` (default) | chat UI | MCP endpoint | (new) |
+| `mcp` | 404 | MCP endpoint | `MCP_TRANSPORT=streamable-http` |
+| `ui` | chat UI, per-session stdio MCP server | (Streamlit page) | the default |
+
+How `both` works:
+
+- One uvicorn process listens on `PORT` (else `WEBSITES_PORT`, else 8000). An ASGI router
+  sends `/mcp` to FastMCP's streamable-HTTP app and **every other path** to a reverse proxy.
+- The proxy forwards HTTP and WebSockets to Streamlit. Streamlit runs as a supervised child
+  process on `127.0.0.1:UI_INTERNAL_PORT` (default 8501), so it is not reachable from
+  outside. If it exits, the supervisor restarts it with backoff while `/mcp` keeps serving.
+  Until it is back, `/` returns a 503 "starting" page that retries itself.
+- **The chat uses the shared `/mcp`.** The child gets `MCP_TRANSPORT=streamable-http` and
+  `MCP_SERVER_URL=http://127.0.0.1:<PORT>/mcp`. Before, each chat session spawned its own
+  stdio MCP server with its own cache and rate limit. Now all chat sessions and external MCP
+  clients share **one** client, cache and 5 req/s budget toward FAIRsharing. That is gentler
+  on FAIRsharing, but heavy concurrent use queues on the same budget.
+- **WebSocket security:** Streamlit sees every proxied connection as coming from loopback,
+  so it can no longer compare the browser's Origin with its Host itself. The proxy does
+  that check instead (honouring `X-Forwarded-Host`) and refuses cross-origin connections
+  (close code 1008). Streamlit's XSRF token and session id travel in the WebSocket
+  subprotocol list and cookies, which are forwarded unchanged.
+- DNS-rebinding protection stays **off** on `/mcp`, as in the previous HTTP deployment,
+  because Azure's front end presents several host names.
+
+**Authentication on `/mcp`** (every mode that serves it, including
+`MCP_TRANSPORT=streamable-http uv run fairsharing-mcp`):
+
+- A request must carry a key from `MCP_API_KEYS` in `X-API-Key: <key>` or
+  `Authorization: Bearer <key>`. Otherwise it gets **401** with a JSON message. Keys are
+  compared in constant time.
+- `MCP_API_KEYS` is comma-separated, so a key can be rotated without downtime.
+- **Fails closed:** with no key configured, every `/mcp` request is refused and an error is
+  logged at startup. `MCP_AUTH_DISABLED=true` opens it, for local development only.
+- The chat at `/` is not password-protected. In `both` mode it reaches `/mcp` with a random
+  key generated at each start and passed only to its own process (`MCP_API_KEY`), so it
+  needs no setup. Anyone who can open the chat page can still use the tools *through the
+  chat*; the key protects direct MCP access.
+
+**Setting it up on Azure (maintainer steps):**
+
+1. Generate a key: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+   Store it in your password manager.
+2. Azure portal → the App Service → **Settings → Environment variables → App settings →
+   + Add**. Name `MCP_API_KEYS`, value the key → **Apply**, then **Apply** → **Confirm**.
+   The app restarts.
+3. The server URL is the App Service's **Default domain** (Overview page) or its custom
+   domain, plus `/mcp`: `https://<your-app>.azurewebsites.net/mcp`.
+4. Check: `curl -i -X POST https://<your-app>.azurewebsites.net/mcp` returns `401`;
+   the same request with `-H "X-API-Key: <key>"` no longer returns 401.
+
+**Setting it up on a self-hosted Linux server:** the same settings are plain environment
+variables.
+
+1. Put them in the project folder's `.env` (or in the service's environment, e.g. a systemd
+   `Environment=` / `EnvironmentFile=` line), for example `MCP_API_KEYS=<key>`. Variables
+   set in the environment take precedence over `.env`.
+2. Start from the project folder: `./startup.sh`, or `fairsharing-serve` with that folder as
+   the working directory. The launcher reads `.env` from the **working directory**, so this
+   also works when the package was installed with `pip install .`.
+3. The server URL is `https://<server-host>/mcp`. If it sits behind nginx or another reverse
+   proxy, the proxy must pass `/mcp` and WebSocket upgrades (for the chat) through to
+   `PORT`, forward `Host` or `X-Forwarded-Host`, and preferably terminate HTTPS. The API key
+   must not travel over plain HTTP outside the server.
+4. Restart the service after changing `.env`.
+
+**Connecting Copilot Studio (Research Companion Copilot):** in the agent → **Tools →
+Add a tool → New tool → Model Context Protocol**. Fill in Server name, Server description
+and **Server URL** = `https://<your-app>.azurewebsites.net/mcp`. For Authentication choose
+**API key**, Type **Header**, header name **`X-API-Key`** → **Create**. When the connection
+is created, paste the key. Other MCP clients (Claude Desktop, VS Code) send the same header.
+
+**Two ways for Copilot to use the server.** (a) Copilot's model drives the tools itself,
+guided by the server instructions and the skill tools. (b) Set
+`FAIRSHARING_ASK_ENABLED=true` (with `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `LLM_MODEL` and
+`openai-agents` installed) and Copilot can hand the whole question to `fairsharing_ask`,
+where our own agent and skills answer it. (b) gives our tested answer quality, but every
+Copilot question then spends **our** LLM key and FAIRsharing request budget: watch the
+`fairsharing_ask` log lines. Copilot can see both; to make it prefer (b), say so in the
+Copilot agent's instructions.
+
+**Rotating a key:** set `MCP_API_KEYS=<new>,<old>`, update every client to `<new>`, then
+set `MCP_API_KEYS=<new>`.
+- The launcher depends on `websockets` (bounded `<18`, matching Streamlit). It never imports
+  Streamlit or `clients/`; the UI is a separate process.
+
+**Moving the two existing App Services over.** Both currently run `startup.sh`, so a
+redeploy switches each one to `both` and **both existing URLs keep working**. Each URL then
+serves the chat at `/` and the MCP endpoint at `/mcp`. Per app:
+
+- **Chat app** (currently `MCP_TRANSPORT` unset): no setting change is needed. It gains `/mcp`.
+- **Before redeploying either app, set `MCP_API_KEYS`** (steps above). Otherwise `/mcp`
+  answers 401 to every external client until it is set. The chat keeps working either way.
+- **MCP app** (currently `MCP_TRANSPORT=streamable-http`): `/mcp` keeps its URL but now needs the key. To serve the
+  chat there too it needs the chat's settings (`OPENAI_API_KEY`, `OPENAI_BASE_URL`,
+  `LLM_MODEL`) and **Web sockets = On** (Configuration → General settings). To keep it
+  MCP-only, set `DEPLOY_MODE=mcp`.
+- To consolidate on one App Service later, point the second custom domain at the first app
+  and retire the second. Nothing in this repository needs to change for that.
+- `MCP_TRANSPORT` is now ignored by `startup.sh`; only `DEPLOY_MODE` selects the mode.
+
+### 11.3a Committed build artifacts
+
+Two archives committed in `87f9383` (February 2026) are still tracked at the repo root.
+Nothing in the repository references them, and `startup.sh` does not use them:
+
+| File | Size | Contents |
+|------|------|----------|
+| `deploy.zip` | ~20 MB (60 MB unpacked, 1,919 files) | A February 2026 snapshot of the project: 1,838 files are a bundled `.venv`; also `src/`, `clients/`, `tests/`, caches, and `.claude/` (including `settings.local.json` and an agent definition). It contains **no** `.env` and no API keys (checked — only the `.env.example` placeholders). |
+| `logs.zip` | ~23 KB (21 files) | Azure App Service log files (`LogFiles/kudu`, `LogFiles/webssh`) from 9 February 2026. |
+
+They make every clone ~20 MB larger. Removing them with `git rm` stops tracking them
+going forward but leaves them in history.
 
 ### 11.4 Project Structure
 
@@ -1027,33 +1240,34 @@ fairsharing-mcp/
 ├── src/
 │   └── fairsharing_mcp/
 │       ├── __init__.py               # Package init
-│       ├── server.py                 # Entry point (18 lines)
-│       ├── app.py                    # FastMCP instance + client singleton (61 lines)
-│       ├── client.py                 # GraphQL client with rate limiting, cache, retry (393 lines)
-│       ├── config.py                 # Environment-based configuration (92 lines)
+│       ├── server.py                 # Entry point (25 lines)
+│       ├── serve.py                  # Deployment launcher: UI at /, MCP at /mcp (DEPLOY_MODE)
+│       ├── app.py                    # FastMCP instance + client singleton (271 lines)
+│       ├── client.py                 # GraphQL client with rate limiting, cache, retry (407 lines)
+│       ├── config.py                 # Environment-based configuration (100 lines)
 │       ├── validation.py             # Input validation utilities (68 lines)
-│       ├── queries.py                # 27 GraphQL query constants (425 lines)
-│       ├── constants.py              # Weights, thresholds, validation sets (135 lines)
-│       ├── formatters.py             # Output formatting + scoring (832 lines)
-│       ├── helpers.py                # Fallback fetchers, mandate extraction (163 lines)
-│       ├── graph_utils.py            # ParsedGraph, merge, thread offloading (215 lines)
+│       ├── queries.py                # 28 GraphQL query constants (452 lines)
+│       ├── constants.py              # Weights, thresholds, validation sets (286 lines)
+│       ├── formatters.py             # Output formatting + scoring (1,255 lines)
+│       ├── helpers.py                # Fallback fetchers, mandate extraction (256 lines)
+│       ├── graph_utils.py            # ParsedGraph, merge, thread offloading (278 lines)
 │       └── tools/
-│           ├── __init__.py           # Imports all 11 modules (16 lines)
-│           ├── search.py             # 6 tools — Search, DOI lookup (964 lines)
-│           ├── records.py            # 7 tools — Record detail, batch fetch, resolve (793 lines)
-│           ├── taxonomy.py           # 11 tools — Subjects, domains, species (811 lines)
-│           ├── organisations.py      # 6 tools — Orgs, countries, regions (683 lines)
-│           ├── standards.py          # 10 tools — Maturity, adoption, emerging (1,788 lines)
-│           ├── quality.py            # 8 tools — FAIR indicators, unified scoring (1,148 lines)
-│           ├── policies.py           # 8 tools — Mandates, compliance, conflicts (1,628 lines)
-│           ├── graph.py              # 7 tools — Ecosystem, connections, chains (1,026 lines)
-│           ├── graph_analysis.py     # 13 tools — PageRank, communities, paths (2,746 lines)
-│           ├── comparison.py         # 12 tools — DMP compliance, impact (1,858 lines)
-│           ├── discovery.py          # 14 tools — Workflows, health, orphans (2,020 lines)
-│           └── curator.py            # 2 tools — Metadata auditing (321 lines)
+│           ├── __init__.py           # Imports all 12 modules (16 lines)
+│           ├── search.py             # 6 tools — Search, DOI lookup (1,459 lines)
+│           ├── records.py            # 8 tools — Record detail, batch fetch, resolve (1,430 lines)
+│           ├── taxonomy.py           # 11 tools — Subjects, domains, species (1,004 lines)
+│           ├── organisations.py      # 6 tools — Orgs, countries, regions (791 lines)
+│           ├── standards.py          # 7 tools — Maturity, adoption, emerging (1,936 lines)
+│           ├── quality.py            # 7 tools — FAIR indicators, unified scoring (1,407 lines)
+│           ├── policies.py           # 7 tools — Mandates, compliance, conflicts (1,784 lines)
+│           ├── graph.py              # 7 tools — Ecosystem, connections, chains (1,194 lines)
+│           ├── graph_analysis.py     # 13 tools — PageRank, communities, paths (3,039 lines)
+│           ├── comparison.py         # 9 tools — DMP compliance, impact (2,062 lines)
+│           ├── discovery.py          # 14 tools — Workflows, health, orphans (2,374 lines)
+│           └── curator.py            # 2 tools — Metadata auditing (367 lines)
 ├── tests/
 │   ├── conftest.py                   # Shared fixtures
-│   └── test_server.py               # 282 tests
+│   └── test_server.py               # 378 tests
 ├── clients/                          # Optional chat UI + client library
 │   ├── app.py                        # Streamlit chat interface
 │   ├── base.py                       # AbstractProvider
@@ -1078,7 +1292,7 @@ fairsharing-mcp/
 
 | Decision | Rationale | Trade-off |
 |----------|-----------|-----------|
-| **Single-file test suite** | Simple mocking pattern, single patch target | 7,670 lines in one file; harder to navigate |
+| **Single-file test suite** | Simple mocking pattern, single patch target | 9,308 lines in one file; harder to navigate |
 | **No networkx dependency** | Zero external deps for graph algorithms; full control over weights | More code to maintain; limited to implemented algorithms |
 | **Client-side date filtering** | API lacks date filter support | Requires scanning up to 50,000 records; higher API usage |
 | **Flat list from multiTagFilter** | API design (not our choice) | Must handle differently from paginated search responses |
@@ -1115,4 +1329,4 @@ All scoring weights are **heuristic, not empirically calibrated**. Output includ
 
 ---
 
-*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 96 tools, 282 tests, 27 GraphQL query constants.*
+*Generated from codebase analysis of fairsharing-mcp v0.1.0 — 100 tools (+ optional `fairsharing_ask`), 398 tests, 28 GraphQL query constants, 4 skills.*

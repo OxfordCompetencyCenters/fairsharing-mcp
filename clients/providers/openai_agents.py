@@ -8,8 +8,10 @@ import sys
 from pathlib import Path
 
 from openai import AsyncOpenAI
-from agents import Agent, Runner, set_default_openai_client, set_tracing_disabled
+from agents import Agent, Runner, function_tool, set_default_openai_client, set_tracing_disabled
 from agents.mcp import MCPServerStdio, MCPServerStreamableHttp
+
+from fairsharing_mcp.skill_library import CORE_TOOLS, get_skill, load_skills, skill_text, skills_index
 
 from ..base import BaseLLMProvider
 from ..config import ClientConfig
@@ -81,6 +83,13 @@ policies catalogued in FAIRsharing. Your question about [topic] is outside my sc
 
 Replace [topic] with the user's actual topic. Do not elaborate or partially answer.
 
+Adjacent requests: when the off-topic request concerns something FAIRsharing does \
+catalogue (e.g. the legal consequences of a funder's data policy, downloading data from \
+a listed repository), add after the refusal what FAIRsharing does hold on it, and look it \
+up (e.g. the policy's compliance and monitoring fields, the repository's API and access \
+points), plus who can answer the rest (the funder's grants office, the repository \
+itself). Unrelated topics get the refusal only.
+
 ═══════════════════════════════════════
  SELF-VERIFICATION — CHECK BEFORE RESPONDING
 ═══════════════════════════════════════
@@ -112,8 +121,7 @@ a URL for a record, do NOT fabricate one — just show the name without a link.
  TOOLS AND USAGE
 ═══════════════════════════════════════
 
-You have access to the FAIRsharing MCP server which provides 95 tools for querying \
-the FAIRsharing registry.
+You have access to the FAIRsharing MCP server, whose tools query the FAIRsharing registry.
 
 Key tool categories:
 - **Search & count** (always pass subjects=, countries= when relevant): \
@@ -160,7 +168,13 @@ centrality for bridges — over basic graph traversal tools.
 to the user and suggest broadening the filter (e.g., removing policy_type or \
 trying related countries) rather than silently omitting the empty result.
 - Provide concise, well-structured answers with key facts highlighted.
-- If a query is ambiguous, ask a clarifying question before making tool calls.
+- If a query is ambiguous or lacks a detail, do not stop to ask first: answer every \
+part you can, state the interpretation or assumption you used, then ask about the part \
+you could not answer. Ask before searching only when nothing useful can be done without \
+the answer.
+- When the user names a resource or abbreviation, search exactly the term they typed \
+before expanding it, and report every distinct match (one acronym can match a database \
+and an unrelated ontology).
 
 Multi-step query strategy:
 - When a question involves chaining entities (e.g., policies → standards → \
@@ -246,6 +260,47 @@ class OpenAIAgentsProvider(BaseLLMProvider):
         self._mcp_shutdown: asyncio.Event | None = None
         self._connection_task: asyncio.Task | None = None
         self._setup_error: Exception | None = None
+        # Skills loaded in this conversation; in the slim toolset they unlock tools.
+        self._loaded_skills: list[str] = []
+
+    # The MCP server's own skill tools are hidden: the chat loads skills via load_skill,
+    # which also tracks them for the slim tool filter.
+    _SERVER_SKILL_TOOLS = frozenset({"fairsharing_list_skills", "fairsharing_get_skill"})
+
+    def _visible_tools(self) -> set[str] | None:
+        """MCP tools the model may see now; None means all (full toolset)."""
+        if self.config.chat_toolset == "full":
+            return None
+        tools = set(CORE_TOOLS)
+        for name in self._loaded_skills:
+            tools.update(load_skills()[name].tools)
+        return tools
+
+    def _tool_filter(self, context: object, tool: object) -> bool:
+        name = getattr(tool, "name", "")
+        if name in self._SERVER_SKILL_TOOLS:
+            return False
+        visible = self._visible_tools()
+        return visible is None or name in visible
+
+    def _make_load_skill(self):
+        provider = self
+
+        @function_tool
+        def load_skill(name: str) -> str:
+            """Load a skill (expert playbook) by name and return its instructions.
+
+            Args:
+                name: One of the skill names listed in the Skills section of your instructions.
+            """
+            skill = get_skill(name)
+            if skill is None:
+                return f"Unknown skill '{name}'. Available: {', '.join(load_skills())}"
+            if skill.name not in provider._loaded_skills:
+                provider._loaded_skills.append(skill.name)
+            return skill_text(skill)
+
+        return load_skill
 
     async def setup(self) -> None:
         self._mcp_connected = asyncio.Event()
@@ -269,8 +324,16 @@ class OpenAIAgentsProvider(BaseLLMProvider):
         try:
             if self.config.mcp_transport == "streamable-http":
                 mcp_server: MCPServerStdio | MCPServerStreamableHttp = MCPServerStreamableHttp(
-                    params={"url": self.config.mcp_server_url},
+                    params={
+                        "url": self.config.mcp_server_url,
+                        **(
+                            {"headers": {"X-API-Key": self.config.mcp_api_key}}
+                            if self.config.mcp_api_key
+                            else {}
+                        ),
+                    },
                     client_session_timeout_seconds=120,
+                    tool_filter=self._tool_filter,
                 )
             else:
                 project_root = Path(__file__).resolve().parent.parent.parent
@@ -290,6 +353,7 @@ class OpenAIAgentsProvider(BaseLLMProvider):
                     params={"command": command, "args": args, "env": subprocess_env},
                     # Some tools make many sequential API calls; default 5s is too short.
                     client_session_timeout_seconds=120,
+                    tool_filter=self._tool_filter,
                 )
 
             async with mcp_server:
@@ -306,9 +370,12 @@ class OpenAIAgentsProvider(BaseLLMProvider):
 
                 self._agent = Agent(
                     name="FAIRsharing Assistant",
-                    instructions=SYSTEM_PROMPT,
+                    instructions=SYSTEM_PROMPT
+                    + "\n\n"
+                    + skills_index(slim=self.config.chat_toolset == "slim"),
                     model=self.config.model,
                     mcp_servers=[mcp_server],
+                    tools=[self._make_load_skill()],
                 )
                 assert self._mcp_connected is not None
                 self._mcp_connected.set()
@@ -344,6 +411,7 @@ class OpenAIAgentsProvider(BaseLLMProvider):
 
     def clear_conversation(self) -> None:
         self._input_list = []
+        self._loaded_skills = []
 
     async def teardown(self) -> None:
         if self._mcp_shutdown is not None:

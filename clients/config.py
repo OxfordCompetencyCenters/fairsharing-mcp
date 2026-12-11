@@ -25,6 +25,11 @@ class ClientConfig:
     openai_base_url: str | None
     anthropic_api_key: str | None
     conversation_log_dir: str
+    # Sent as X-API-Key when connecting to an HTTP MCP server that requires one.
+    mcp_api_key: str | None = None
+    # "slim": core tools + tools unlocked by loaded skills (measured: same answer quality,
+    # ~40% fewer tokens). "full": every MCP tool visible on every model call.
+    chat_toolset: str = "slim"
 
 
 def load_config() -> ClientConfig:
@@ -45,7 +50,9 @@ def load_config() -> ClientConfig:
         sys.exit(1)
 
     provider = os.environ.get("LLM_PROVIDER", "openai").lower()
-    model = os.environ.get("LLM_MODEL", "gpt-5.3-chat-latest")
+    # "openai/chat-latest" is the OpenAI latest-chat alias on the Lagrange endpoint
+    # (OPENAI_BASE_URL); "gpt-5.3-chat-latest" is not served there and returns 404.
+    model = os.environ.get("LLM_MODEL", "openai/chat-latest")
 
     mcp_server_command = os.environ.get("MCP_SERVER_COMMAND", "uv")
     raw_args = os.environ.get("MCP_SERVER_ARGS", "run,fairsharing-mcp")
@@ -86,4 +93,14 @@ def load_config() -> ClientConfig:
         openai_base_url=openai_base_url,
         anthropic_api_key=anthropic_api_key,
         conversation_log_dir=conversation_log_dir,
+        mcp_api_key=os.environ.get("MCP_API_KEY") or None,
+        chat_toolset=_chat_toolset(),
     )
+
+
+def _chat_toolset() -> str:
+    value = (os.environ.get("CHAT_TOOLSET") or "slim").strip().lower()
+    if value not in ("slim", "full"):
+        print(f"Warning: CHAT_TOOLSET={value!r} is not 'slim' or 'full'; using 'slim'.", file=sys.stderr)
+        return "slim"
+    return value

@@ -16,6 +16,7 @@ from fairsharing_mcp.constants import (
 )
 from fairsharing_mcp.formatters import (
     build_fairsharing_url,
+    extract_record_details,
     format_record_detail,
     format_record_summary,
     truncation_notice,
@@ -27,6 +28,8 @@ from fairsharing_mcp.tools.comparison import (
     analyze_transitive_impact,
     assess_dmp_compliance,
     check_policy_database_compliance,
+    compare_multiple_records,
+    compare_subject_landscapes,
     find_compliant_standards,
 )
 from fairsharing_mcp.tools.curator import batch_audit_metadata
@@ -1848,6 +1851,7 @@ class TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase):
         result = await analyze_standard_adoption(100)
 
         self.assertIn("Suggested Next Steps", result)
+        self.assertIn("FAIRsharing does not publish this score", result)
         self.assertIn("rank_databases_by_quality", result)
         self.assertIn("find_policy_gaps", result)
 
@@ -5059,7 +5063,9 @@ class TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase):
                 "updatedAt": "2024-06-01",
                 "subjects": [{"label": "Genomics"}],
                 "domains": [{"label": "Data model"}],
-                "taxonomies": [{"name": "Homo sapiens"}],
+                # The API returns taxonomy `label`; this fixture used `name`, which
+                # hid a bug that made JSON taxonomies always [].
+                "taxonomies": [{"label": "Homo sapiens"}],
                 "countries": [{"name": "United Kingdom"}],
                 "licenceLinks": [],
                 "publications": [],
@@ -5075,6 +5081,7 @@ class TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["name"], "Test Record")
         self.assertEqual(data["subjects"], ["Genomics"])
         self.assertEqual(data["countries"], ["United Kingdom"])
+        self.assertEqual(data["taxonomies"], ["Homo sapiens"])
 
     @patch("fairsharing_mcp.app.get_client")
     async def test_get_database_quality_profile_json_output(self, mock_get_client):
@@ -5269,6 +5276,8 @@ class TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Database", result)
         self.assertIn("/100", result)
         self.assertIn("A", result)  # 9/9 = 100% → A+
+        # The score is labelled as our estimate right next to it, not as a FAIRsharing rating.
+        self.assertIn("FAIRsharing does not publish this score", result)
 
     @patch("fairsharing_mcp.app.get_client")
     async def test_get_unified_quality_score_standard(self, mock_get_client):
@@ -6137,8 +6146,12 @@ class TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase):
         self.assertIn("at least 2", result)
 
     async def test_compare_databases_quality_too_many(self):
-        result = await compare_databases_quality(list(range(11)))
-        self.assertIn("at most 10", result)
+        from fairsharing_mcp import constants
+
+        cap = constants.MAX_COMPARE_DB_QUALITY
+
+        result = await compare_databases_quality(list(range(cap + 1)))
+        self.assertIn(f"at most {cap}", result)
 
     # ── Phase 4: Full Test Coverage — Database Quality Ranking ──────────
 
@@ -6681,8 +6694,12 @@ class TestFAIRsharingServer(unittest.IsolatedAsyncioTestCase):
         self.assertIn("at least 2", result)
 
     async def test_get_records_batch_too_many(self):
-        result = await get_records_batch(list(range(21)))
-        self.assertIn("at most 20", result)
+        from fairsharing_mcp import constants
+
+        cap = constants.MAX_BATCH_RECORDS
+
+        result = await get_records_batch(list(range(cap + 1)))
+        self.assertIn(f"at most {cap}", result)
 
     @patch("fairsharing_mcp.app.get_client")
     async def test_get_record_types(self, mock_get_client):
@@ -8889,6 +8906,1232 @@ class TestDependencySecurityFloors(unittest.TestCase):
             any(d.startswith("httpx") and "<1" in d for d in self.declared),
             "httpx must keep an upper bound below 1.0.0",
         )
+
+
+def _details_record(**overrides):
+    """A record shaped like the live API's answer for FAIRsharing.2abjs5 (ID 2521)."""
+    rec = {
+        "id": "2521",
+        "name": "FAIRsharing",
+        "abbreviation": None,
+        "registry": "Database",
+        "type": "repository",
+        "status": "ready",
+        "doi": "10.25504/FAIRsharing.2abjs5",
+        "homepage": "https://fairsharing.org",
+        "description": "A registry.",
+        "isApproved": True,
+        "isMaintained": True,
+        "isRecommended": False,
+        "subjects": [],
+        "domains": [],
+        "taxonomies": [{"id": "1", "label": "All"}],
+        "countries": [],
+        "organisations": [
+            {"id": "7", "name": "Oxford e-Research Centre", "homepage": "https://oerc.ox.ac.uk"}
+        ],
+        "organisationLinks": [
+            {
+                "relation": "maintains",
+                "isLead": True,
+                "organisation": {
+                    "id": "7",
+                    "name": "Oxford e-Research Centre",
+                    "rorLink": "https://ror.org/0000test",
+                },
+                "grant": {"id": "3", "name": "Wellcome 12345"},
+            }
+        ],
+        "maintainers": [{"id": "11", "username": "alice"}, {"id": "12", "username": "bob"}],
+        "publications": [],
+        "licenceLinks": [
+            {
+                "licence": {"id": "1", "name": "CC BY-SA 4.0", "url": "https://cc.org"},
+                "relation": "applies_to_content",
+            }
+        ],
+        "userDefinedTags": [],
+        "objectTypes": [{"label": "dataset"}],
+        "recordAssociations": [],
+        "reverseRecordAssociations": [],
+        "metadata": {
+            "support_links": [
+                {"url": "https://github.com/x", "name": "GitHub", "type": "Github"},
+                {"url": "https://docs.x", "type": "Help documentation"},
+            ],
+            "data_processes_and_conditions": [
+                {
+                    "url": "https://api.x/graphql",
+                    "name": "GraphQL API",
+                    "type": "read",
+                    "access_method": "REST",
+                    "documentation_url": "https://api.x/docs",
+                }
+            ],
+            "associated_tools": [],
+            "certifications_and_community_badges": [
+                {
+                    "url": "https://elixir.x/rirs",
+                    "name": "ELIXIR Recommended Interoperability Resource",
+                }
+            ],
+            "cross_references": [
+                {"url": "https://re3data.x/r3d1", "name": "re3data:r3d1", "portal": "re3data"}
+            ],
+            "contacts": [
+                {
+                    "contact_name": "FAIRsharing Team",
+                    "contact_email": "contact@example.org",
+                    "contact_orcid": "0000-0000-0000-0001",
+                }
+            ],
+        },
+    }
+    rec.update(overrides)
+    return rec
+
+
+class TestRecordDetailsExposure(unittest.IsolatedAsyncioTestCase):
+    """Upstream FAIRsharing issues #2/#3: get_record fetched `metadata` but never output
+    it, never queried organisationLinks/maintainers, and its JSON dropped fields the
+    markdown showed, so FRED reported retrievable data as inaccessible."""
+
+    def _client(self, mock_get_client, record):
+        mock_client = AsyncMock()
+        mock_get_client.return_value = mock_client
+        mock_client.query.return_value = {"fairsharingRecord": record}
+        return mock_client
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_markdown_shows_every_category(self, mock_get_client):
+        self._client(mock_get_client, _details_record())
+        out = await get_record(2521)
+        for expected in [
+            "## Maintainers",
+            "User ID 11 (alice)",
+            "## Support Links",
+            "**Github:** [GitHub](https://github.com/x)",
+            "https://docs.x",
+            "## Data Access & Processes",
+            "[GraphQL API](https://api.x/graphql) (REST, read)",
+            "[documentation](https://api.x/docs)",
+            "## Certifications & Community Badges",
+            "ELIXIR Recommended Interoperability Resource",
+            "## Cross-References",
+            "**re3data:** [re3data:r3d1]",
+            "## Contacts",
+            "FAIRsharing Team — contact@example.org — ORCID 0000-0000-0000-0001",
+            "— **maintains** (lead) — ROR: https://ror.org/0000test — grant: Wellcome 12345",
+            "(https://oerc.ox.ac.uk)",
+            "CC BY-SA 4.0 (applies_to_content)",
+        ]:
+            self.assertIn(expected, out)
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_markdown_lists_empty_categories(self, mock_get_client):
+        self._client(mock_get_client, _details_record())
+        out = await get_record(2521)
+        self.assertIn("_Not recorded for this record: associated tools, user-defined tags._", out)
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_json_has_every_category(self, mock_get_client):
+        self._client(mock_get_client, _details_record())
+        data = json.loads(await get_record(2521, output_format="json"))
+        self.assertEqual(data["maintainer_count"], 2)
+        self.assertEqual(data["maintainer_ids"], ["11", "12"])
+        self.assertEqual(data["maintainers"][0], {"id": "11", "username": "alice"})
+        org = data["organisations"][0]
+        self.assertEqual(org["relation"], "maintains")
+        self.assertTrue(org["is_lead"])
+        self.assertEqual(org["ror"], "https://ror.org/0000test")
+        self.assertEqual(org["grant"], "Wellcome 12345")
+        self.assertEqual(data["support_links"][0]["type"], "Github")
+        self.assertEqual(data["access_points"][0]["access_method"], "REST")
+        self.assertEqual(len(data["certifications_and_badges"]), 1)
+        self.assertEqual(data["cross_references"][0]["portal"], "re3data")
+        self.assertEqual(data["contacts"][0]["orcid"], "0000-0000-0000-0001")
+        self.assertEqual(data["licence_links"][0]["relation"], "applies_to_content")
+        self.assertEqual(data["taxonomies"], ["All"])
+        self.assertEqual(data["object_types"], ["dataset"])
+        self.assertTrue(data["is_approved"])
+        # Empty categories are present as [], never omitted.
+        self.assertEqual(data["user_defined_tags"], [])
+        self.assertEqual(data["associated_tools"], [])
+        self.assertIsNone(data["deprecation"])
+        # Pre-existing association keys survive (the PR #2 merge had dropped them).
+        self.assertIn("record_associations", data)
+        self.assertIn("association_counts", data)
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_empty_record_yields_empty_lists(self, mock_get_client):
+        bare = _details_record(organisationLinks=[], organisations=[], maintainers=[], metadata={})
+        self._client(mock_get_client, bare)
+        data = json.loads(await get_record(2521, output_format="json"))
+        for key in [
+            "organisations",
+            "maintainers",
+            "support_links",
+            "access_points",
+            "associated_tools",
+            "certifications_and_badges",
+            "cross_references",
+            "contacts",
+            "user_defined_tags",
+        ]:
+            self.assertEqual(data[key], [], key)
+        self.assertEqual(data["maintainer_count"], 0)
+        self.assertEqual(data["maintainer_ids"], [])
+
+    def test_maintainers_not_fetched_is_null_not_zero(self):
+        rec = _details_record()
+        del rec["maintainers"]
+        details = extract_record_details(rec)
+        self.assertIsNone(details["maintainer_count"])
+        out = format_record_detail(rec)
+        self.assertNotIn("## Maintainers", out)
+        self.assertNotIn("maintainers", out.split("_Not recorded")[-1])
+
+    def test_no_maintainers_says_so(self):
+        out = format_record_detail(_details_record(maintainers=[]))
+        self.assertIn("No maintainers are assigned to this record.", out)
+
+    def test_organisations_fallback_without_links(self):
+        rec = _details_record()
+        del rec["organisationLinks"]
+        org = extract_record_details(rec)["organisation_links"][0]
+        self.assertEqual(org["name"], "Oxford e-Research Centre")
+        self.assertIsNone(org["relation"])
+
+    def test_metadata_as_json_string(self):
+        rec = _details_record()
+        rec["metadata"] = json.dumps(rec["metadata"])
+        self.assertEqual(len(extract_record_details(rec)["support_links"]), 2)
+
+    def test_malformed_metadata_is_tolerated(self):
+        rec = _details_record(metadata={"support_links": [None, "x", {"url": "u"}]})
+        self.assertEqual(
+            extract_record_details(rec)["support_links"], [{"type": None, "name": None, "url": "u"}]
+        )
+        self.assertEqual(extract_record_details(_details_record(metadata="{bad"))["contacts"], [])
+
+    def test_deprecation_rendered(self):
+        rec = _details_record(
+            metadata={"deprecation_date": "2020-01-01", "deprecation_reason": "Merged"}
+        )
+        self.assertIn("- **Reason:** Merged", format_record_detail(rec))
+        self.assertEqual(
+            extract_record_details(rec)["deprecation"], {"date": "2020-01-01", "reason": "Merged"}
+        )
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_no_maintainer_email_in_output(self, mock_get_client):
+        rec = _details_record(
+            maintainers=[{"id": "11", "username": "alice", "email": "alice@private.example"}]
+        )
+        self._client(mock_get_client, rec)
+        self.assertNotIn("alice@private.example", await get_record(2521))
+        self.assertNotIn("alice@private.example", await get_record(2521, output_format="json"))
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_batch_returns_maintainer_ids(self, mock_get_client):
+        mock_client = AsyncMock()
+        mock_get_client.return_value = mock_client
+        mock_client.query.side_effect = [
+            {"fairsharingRecord": _details_record()},
+            {"fairsharingRecord": _details_record(id="100", maintainers=[])},
+        ]
+        data = json.loads(await get_records_batch([2521, 100], output_format="json"))
+        self.assertEqual(data["records"][0]["maintainer_ids"], ["11", "12"])
+        self.assertEqual(data["records"][1]["maintainer_count"], 0)
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_batch_markdown_shows_maintainers(self, mock_get_client):
+        mock_client = AsyncMock()
+        mock_get_client.return_value = mock_client
+        mock_client.query.side_effect = [
+            {"fairsharingRecord": _details_record()},
+            {"fairsharingRecord": _details_record(id="100", maintainers=[])},
+        ]
+        out = await get_records_batch([2521, 100])
+        self.assertIn("**Maintainers:** 2 (user IDs: 11, 12)", out)
+        self.assertIn("**Maintainers:** 0", out)
+
+    def test_search_summary_has_no_maintainer_line(self):
+        rec = _details_record()
+        del rec["maintainers"]
+        self.assertNotIn("Maintainers", format_record_summary(rec))
+
+    def test_query_requests_safe_maintainer_fields_only(self):
+        from fairsharing_mcp.queries import GET_RECORD_QUERY, SEARCH_RECORDS_QUERY
+
+        self.assertIn("maintainers { id username }", GET_RECORD_QUERY)
+        self.assertIn("organisationLinks", GET_RECORD_QUERY)
+        selected = "\n".join(
+            line for line in GET_RECORD_QUERY.splitlines() if not line.strip().startswith("#")
+        )
+        self.assertNotIn("email", selected)
+        self.assertNotIn("maintainers", SEARCH_RECORDS_QUERY)
+
+
+class TestListLimitSchemaMatchesCode(unittest.IsolatedAsyncioTestCase):
+    """Every list-limited parameter's published schema (maxItems) must equal the
+    limit its code enforces, and both must come from fairsharing_mcp.constants.
+    Several tools disagreed: schemas advertised 50 while code rejected >10, or code
+    silently truncated (graph seeds) or clamped (max_per_country) below the schema.
+    A client trusting the schema then got an error or silently partial results."""
+
+    @staticmethod
+    def _cases():
+        from fairsharing_mcp import constants as k
+        from fairsharing_mcp.tools.records import get_users
+
+        return [
+            # tool name, parameter, limit, call with limit+1 items
+            (
+                "fairsharing_get_users",
+                "user_ids",
+                k.MAX_USER_LOOKUP,
+                lambda n: get_users(list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_get_records_batch",
+                "record_ids",
+                k.MAX_BATCH_RECORDS,
+                lambda n: get_records_batch(list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_compare_multiple_records",
+                "record_ids",
+                k.MAX_COMPARE_RECORDS,
+                lambda n: compare_multiple_records(list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_compare_databases_quality",
+                "record_ids",
+                k.MAX_COMPARE_DB_QUALITY,
+                lambda n: compare_databases_quality(list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_compare_unified_quality",
+                "record_ids",
+                k.MAX_COMPARE_UNIFIED,
+                lambda n: compare_unified_quality(list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_assess_dmp_compliance",
+                "database_ids",
+                k.MAX_DMP_DATABASES,
+                lambda n: assess_dmp_compliance(1, list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_find_compliant_standards",
+                "policy_ids",
+                k.MAX_COMPLIANT_POLICIES,
+                lambda n: find_compliant_standards(list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_find_compliant_standards",
+                "database_ids",
+                k.MAX_COMPLIANT_DATABASES,
+                lambda n: find_compliant_standards([1, 2], list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_detect_policy_conflicts",
+                "policy_ids",
+                k.MAX_CONFLICT_POLICIES,
+                lambda n: detect_policy_conflicts(list(range(1, n + 1))),
+            ),
+            (
+                "fairsharing_compare_subject_landscapes",
+                "subjects",
+                k.MAX_COMPARE_SUBJECTS,
+                lambda n: compare_subject_landscapes([f"s{i}" for i in range(n)]),
+            ),
+            (
+                "fairsharing_compare_policies_by_country",
+                "countries",
+                k.MAX_COMPARE_COUNTRIES,
+                lambda n: compare_policies_by_country(
+                    [f"c{i}" for i in range(n)], max_per_country=1
+                ),
+            ),
+            (
+                "fairsharing_analyze_graph_comprehensive",
+                "additional_seed_ids",
+                k.MAX_GRAPH_EXTRA_SEEDS,
+                lambda n: analyze_graph_comprehensive(1, additional_seed_ids=list(range(2, n + 2))),
+            ),
+        ]
+
+    async def _schemas(self):
+        from fairsharing_mcp.app import mcp
+
+        return {t.name: t.inputSchema for t in await mcp.list_tools()}
+
+    @staticmethod
+    def _max_items(prop: dict):
+        if "maxItems" in prop:
+            return prop["maxItems"]
+        for alt in prop.get("anyOf", []):  # optional list -> anyOf[list, null]
+            if "maxItems" in alt:
+                return alt["maxItems"]
+        return None
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_schema_equals_code_limit(self, mock_get_client):
+        # The over-limit call must be rejected before any API request.
+        mock_client = AsyncMock()
+        mock_client.query.side_effect = AssertionError("over-limit call reached the API")
+        mock_get_client.return_value = mock_client
+        schemas = await self._schemas()
+        for tool, param, limit, call in self._cases():
+            with self.subTest(tool=tool, param=param):
+                prop = schemas[tool]["properties"][param]
+                self.assertEqual(self._max_items(prop), limit)
+                self.assertIn(f"at most {limit}", await call(limit + 1))
+
+    def test_server_instructions_quote_batch_limit(self):
+        from fairsharing_mcp import constants
+        from fairsharing_mcp.app import FAIRSHARING_INSTRUCTIONS
+
+        self.assertIn(f"up to {constants.MAX_BATCH_RECORDS}", FAIRSHARING_INSTRUCTIONS)
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_country_product_cap(self, mock_get_client):
+        from fairsharing_mcp import constants as k
+
+        mock_client = AsyncMock()
+        mock_client.query.side_effect = AssertionError("over-limit call reached the API")
+        mock_get_client.return_value = mock_client
+        n = k.MAX_COUNTRY_POLICY_FETCHES // k.MAX_POLICIES_PER_COUNTRY + 1
+        out = await compare_policies_by_country(
+            [f"c{i}" for i in range(n)], max_per_country=k.MAX_POLICIES_PER_COUNTRY
+        )
+        self.assertIn(f"limit of {k.MAX_COUNTRY_POLICY_FETCHES}", out)
+        schema = (await self._schemas())["fairsharing_compare_policies_by_country"]
+        self.assertEqual(
+            schema["properties"]["max_per_country"]["maximum"], k.MAX_POLICIES_PER_COUNTRY
+        )
+
+
+class TestCombinedDeployment(unittest.IsolatedAsyncioTestCase):
+    """fairsharing_mcp.serve: one command serves the chat UI at / and MCP at /mcp."""
+
+    def test_deploy_mode_default_and_validation(self):
+        from fairsharing_mcp import serve
+
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DEPLOY_MODE", None)
+            self.assertEqual(serve.get_deploy_mode(), "both")
+        for mode in ("both", "mcp", "ui", " MCP "):
+            with patch.dict(os.environ, {"DEPLOY_MODE": mode}):
+                self.assertEqual(serve.get_deploy_mode(), mode.strip().lower())
+        with patch.dict(os.environ, {"DEPLOY_MODE": "streamable-http"}):
+            with self.assertRaises(ValueError):
+                serve.get_deploy_mode()
+
+    def test_port_precedence(self):
+        from fairsharing_mcp import serve
+
+        with patch.dict(os.environ, {"PORT": "9001", "WEBSITES_PORT": "9002"}):
+            self.assertEqual(serve.get_port(), 9001)
+        with patch.dict(os.environ, {"WEBSITES_PORT": "9002"}):
+            os.environ.pop("PORT", None)
+            self.assertEqual(serve.get_port(), 9002)
+        with patch.dict(os.environ, {}):
+            os.environ.pop("PORT", None)
+            os.environ.pop("WEBSITES_PORT", None)
+            self.assertEqual(serve.get_port(), 8000)
+
+    def test_mcp_path_matching(self):
+        from fairsharing_mcp.serve import is_mcp_path
+
+        self.assertTrue(is_mcp_path("/mcp"))
+        self.assertTrue(is_mcp_path("/mcp/"))
+        self.assertFalse(is_mcp_path("/"))
+        self.assertFalse(is_mcp_path("/mcpx"))
+        self.assertFalse(is_mcp_path("/_stcore/stream"))
+
+    def test_websocket_origin_check(self):
+        from fairsharing_mcp.serve import origin_allowed
+
+        self.assertTrue(origin_allowed({"origin": "https://a.example", "host": "a.example"}))
+        self.assertTrue(origin_allowed({"host": "a.example"}))  # non-browser client
+        self.assertFalse(origin_allowed({"origin": "https://evil.example", "host": "a.example"}))
+        # Behind Azure's front end the public host arrives as X-Forwarded-Host.
+        self.assertTrue(
+            origin_allowed(
+                {
+                    "origin": "https://mcp.fairsharing.org",
+                    "host": "internal:8000",
+                    "x-forwarded-host": "mcp.fairsharing.org",
+                }
+            )
+        )
+
+    def test_ui_app_is_found_in_repo(self):
+        from fairsharing_mcp.serve import find_ui_app
+
+        path = find_ui_app()
+        self.assertIsNotNone(path)
+        self.assertEqual(path.name, "app.py")
+        self.assertEqual(path.parent.name, "clients")
+
+    async def _asgi(self, app, scope, messages=()):
+        """Drive an ASGI app; return the messages it sent."""
+        inbox = list(messages) or [{"type": "http.request", "body": b"", "more_body": False}]
+        sent = []
+
+        async def receive():
+            return inbox.pop(0) if inbox else {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+
+        await app(scope, receive, send)
+        return sent
+
+    async def test_router_sends_mcp_to_mcp_and_rest_to_ui(self):
+        from fairsharing_mcp.serve import CombinedApp
+
+        calls = []
+
+        def fake(name):
+            async def app(scope, receive, send):
+                calls.append((name, scope["path"]))
+
+            return app
+
+        router = CombinedApp(fake("mcp"), fake("ui"))
+        for path in ("/mcp", "/", "/_stcore/health", "/static/app.js"):
+            await self._asgi(router, {"type": "http", "path": path})
+        await self._asgi(router, {"type": "websocket", "path": "/_stcore/stream"})
+        self.assertEqual(
+            calls,
+            [
+                ("mcp", "/mcp"),
+                ("ui", "/"),
+                ("ui", "/_stcore/health"),
+                ("ui", "/static/app.js"),
+                ("ui", "/_stcore/stream"),
+            ],
+        )
+
+    async def test_lifespan_runs_mcp_lifespan_and_supervisor(self):
+        import contextlib
+
+        from fairsharing_mcp.serve import CombinedApp
+
+        events = []
+
+        @contextlib.asynccontextmanager
+        async def lifespan(app):
+            events.append("mcp-start")
+            yield
+            events.append("mcp-stop")
+
+        mcp_app = MagicMock()
+        mcp_app.router.lifespan_context = lifespan
+        supervisor = MagicMock()
+        supervisor.start = lambda: events.append("ui-start")
+        supervisor.stop = AsyncMock(side_effect=lambda: events.append("ui-stop"))
+
+        sent = await self._asgi(
+            CombinedApp(mcp_app, MagicMock(spec=[]), supervisor),
+            {"type": "lifespan"},
+            [{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}],
+        )
+        self.assertEqual(
+            [m["type"] for m in sent], ["lifespan.startup.complete", "lifespan.shutdown.complete"]
+        )
+        self.assertEqual(events, ["mcp-start", "ui-start", "ui-stop", "mcp-stop"])
+
+    async def test_proxy_forwards_request_and_strips_hop_by_hop(self):
+        import httpx
+
+        from fairsharing_mcp.serve import StreamlitProxy
+
+        seen = {}
+
+        def handler(request):
+            seen["url"] = str(request.url)
+            seen["headers"] = dict(request.headers)
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html", "connection": "close"},
+                content=b"<p>ui</p>",
+            )
+
+        class Body(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b"<p>"
+                yield b"ui</p>"
+
+        class StreamingTransport(httpx.AsyncBaseTransport):
+            # A real upstream response is an unread stream. httpx.MockTransport and
+            # Response(content=bytes) pre-read the body, which raw streaming cannot replay.
+            async def handle_async_request(self, request):
+                response = handler(request)
+                return httpx.Response(response.status_code, headers=response.headers, stream=Body())
+
+        proxy = StreamlitProxy(
+            "http://127.0.0.1:8501", client=httpx.AsyncClient(transport=StreamingTransport())
+        )
+        sent = await self._asgi(
+            proxy,
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/_stcore/health",
+                "raw_path": b"/_stcore/health",
+                "query_string": b"a=1",
+                "scheme": "https",
+                "client": ("203.0.113.5", 1234),
+                "headers": [(b"host", b"mcp.fairsharing.org"), (b"connection", b"keep-alive")],
+            },
+        )
+        await proxy.aclose()
+        self.assertEqual(seen["url"], "http://127.0.0.1:8501/_stcore/health?a=1")
+        self.assertEqual(seen["headers"]["x-forwarded-for"], "203.0.113.5")
+        self.assertEqual(seen["headers"]["x-forwarded-proto"], "https")
+        self.assertEqual(sent[0]["status"], 200)
+        names = [k for k, _ in sent[0]["headers"]]
+        self.assertIn(b"content-type", names)
+        self.assertNotIn(b"connection", names)
+        self.assertEqual(b"".join(m.get("body", b"") for m in sent[1:]), b"<p>ui</p>")
+
+    async def test_proxy_returns_503_when_ui_down(self):
+        import httpx
+
+        from fairsharing_mcp.serve import StreamlitProxy
+
+        def handler(request):
+            raise httpx.ConnectError("refused")
+
+        proxy = StreamlitProxy(
+            "http://127.0.0.1:8501",
+            client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        )
+        sent = await self._asgi(
+            proxy, {"type": "http", "method": "GET", "path": "/", "headers": []}
+        )
+        await proxy.aclose()
+        self.assertEqual(sent[0]["status"], 503)
+        self.assertIn(b"/mcp", sent[1]["body"])
+
+    async def test_cross_origin_websocket_is_refused_before_upstream(self):
+        from fairsharing_mcp.serve import StreamlitProxy
+
+        sent = await self._asgi(
+            StreamlitProxy("http://127.0.0.1:1"),  # nothing listens: must not be contacted
+            {
+                "type": "websocket",
+                "path": "/_stcore/stream",
+                "headers": [(b"origin", b"https://evil.example"), (b"host", b"a.example")],
+            },
+            [{"type": "websocket.connect"}],
+        )
+        self.assertEqual(sent, [{"type": "websocket.close", "code": 1008}])
+
+    def test_combined_app_points_chat_at_shared_mcp(self):
+        from fairsharing_mcp import serve
+        from fairsharing_mcp.app import mcp
+
+        with patch.dict(os.environ, {"DEPLOY_MODE": "both"}):
+            app = serve.build_combined_app(port=8123, ui_port=8124)
+        self.assertIsNotNone(app.supervisor)
+        env = app.supervisor.env
+        self.assertEqual(env["MCP_TRANSPORT"], "streamable-http")
+        self.assertEqual(env["MCP_SERVER_URL"], "http://127.0.0.1:8123/mcp")
+        self.assertNotIn("DEPLOY_MODE", env)
+        # The chat gets its own random key, which the /mcp auth layer accepts.
+        self.assertGreaterEqual(len(env["MCP_API_KEY"]), 32)
+        self.assertTrue(app.mcp_app._valid(env["MCP_API_KEY"]))
+        cmd = app.supervisor.command
+        self.assertIn("streamlit", cmd)
+        self.assertEqual(cmd[cmd.index("--server.address") + 1], "127.0.0.1")
+        self.assertEqual(cmd[cmd.index("--server.port") + 1], "8124")
+        self.assertFalse(mcp.settings.transport_security.enable_dns_rebinding_protection)
+
+    def test_startup_script_uses_combined_launcher(self):
+        script = (pathlib.Path(__file__).resolve().parents[1] / "startup.sh").read_text()
+        self.assertIn("python -m fairsharing_mcp.serve", script)
+        self.assertNotIn('MCP_TRANSPORT" = ', script)
+
+
+class TestMcpApiKeyAuth(unittest.IsolatedAsyncioTestCase):
+    """/mcp requires an API key (MCP_API_KEYS) and fails closed without one."""
+
+    async def _call(self, auth, headers=(), scope_type="http"):
+        reached = []
+
+        async def inner(scope, receive, send):
+            reached.append(scope["type"])
+
+        auth.app = inner
+        sent = []
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        await auth(
+            {"type": scope_type, "path": "/mcp", "headers": [(k, v) for k, v in headers]},
+            receive,
+            send,
+        )
+        return reached, sent
+
+    def _auth(self, keys, disabled=False):
+        from fairsharing_mcp.serve import ApiKeyAuth
+
+        return ApiKeyAuth(None, keys, disabled)
+
+    async def test_rejects_missing_and_wrong_key(self):
+        auth = self._auth(["k1"])
+        for headers in ([], [(b"x-api-key", b"nope")], [(b"authorization", b"Bearer nope")]):
+            reached, sent = await self._call(auth, headers)
+            self.assertEqual(reached, [])
+            self.assertEqual(sent[0]["status"], 401)
+            self.assertIn(b"X-API-Key", sent[1]["body"])
+
+    async def test_accepts_header_and_bearer(self):
+        auth = self._auth(["old-key", "new-key"])  # two keys: rotation without downtime
+        for headers in (
+            [(b"x-api-key", b"new-key")],
+            [(b"X-Api-Key", b" old-key ")],
+            [(b"authorization", b"Bearer new-key")],
+        ):
+            headers = [(k.lower(), v) for k, v in headers]
+            reached, sent = await self._call(auth, headers)
+            self.assertEqual(reached, ["http"], headers)
+            self.assertEqual(sent, [])
+
+    async def test_fails_closed_without_configured_keys(self):
+        reached, sent = await self._call(self._auth([]), [(b"x-api-key", b"")])
+        self.assertEqual(reached, [])
+        self.assertEqual(sent[0]["status"], 401)
+        self.assertIn(b"MCP_API_KEYS", sent[1]["body"])
+
+    async def test_disabled_opens_endpoint(self):
+        reached, _ = await self._call(self._auth([], disabled=True))
+        self.assertEqual(reached, ["http"])
+
+    async def test_lifespan_passes_and_websocket_is_closed(self):
+        auth = self._auth(["k1"])
+        reached, _ = await self._call(auth, scope_type="lifespan")
+        self.assertEqual(reached, ["lifespan"])
+        reached, sent = await self._call(auth, scope_type="websocket")
+        self.assertEqual(reached, [])
+        self.assertEqual(sent, [{"type": "websocket.close", "code": 1008}])
+
+    def test_key_and_flag_parsing(self):
+        from fairsharing_mcp import serve
+
+        with patch.dict(os.environ, {"MCP_API_KEYS": " a , ,b ", "MCP_AUTH_DISABLED": "no"}):
+            self.assertEqual(serve.get_api_keys(), ["a", "b"])
+            self.assertFalse(serve.auth_disabled())
+        with patch.dict(os.environ, {"MCP_AUTH_DISABLED": "true"}):
+            self.assertTrue(serve.auth_disabled())
+        self.assertEqual(serve.presented_key({"authorization": "Basic abc"}), None)
+
+    def test_combined_app_accepts_configured_and_internal_keys(self):
+        from fairsharing_mcp import serve
+
+        with patch.dict(os.environ, {"MCP_API_KEYS": "team-key"}):
+            os.environ.pop("MCP_AUTH_DISABLED", None)
+            app = serve.build_combined_app(port=8125, ui_port=8126)
+        self.assertTrue(app.mcp_app._valid("team-key"))
+        self.assertTrue(app.mcp_app._valid(app.supervisor.env["MCP_API_KEY"]))
+        self.assertFalse(app.mcp_app._valid("guess"))
+        self.assertFalse(app.mcp_app.disabled)
+        # The session-manager lifespan still runs on the unwrapped Starlette app.
+        self.assertTrue(hasattr(app.lifespan_app, "router"))
+
+    def test_fairsharing_mcp_http_mode_uses_secured_server(self):
+        from fairsharing_mcp import server
+
+        with (
+            patch.dict(os.environ, {"MCP_TRANSPORT": "streamable-http", "FASTMCP_PORT": "8127"}),
+            patch("fairsharing_mcp.serve.run_mcp_http") as run_http,
+            patch.object(server.mcp, "run") as run_plain,
+        ):
+            server.main()
+        run_http.assert_called_once_with(8127)
+        run_plain.assert_not_called()
+
+    def test_chat_client_sends_key(self):
+        src = (
+            pathlib.Path(__file__).resolve().parents[1]
+            / "clients"
+            / "providers"
+            / "openai_agents.py"
+        ).read_text()
+        self.assertIn('"X-API-Key": self.config.mcp_api_key', src)
+
+
+class TestServeReadsDotenv(unittest.TestCase):
+    """Self-hosted servers keep settings in .env; serve must read it before DEPLOY_MODE."""
+
+    def test_settings_come_from_dotenv_in_working_directory(self):
+        import tempfile
+
+        from fairsharing_mcp import serve
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pathlib.Path(tmp, ".env").write_text("DEPLOY_MODE=mcp\nPORT=8131\nMCP_API_KEYS=k\n")
+            cwd = os.getcwd()
+            try:
+                os.chdir(tmp)
+                with (
+                    patch.dict(os.environ, {}, clear=False),
+                    patch("fairsharing_mcp.serve.run_mcp_http") as run_http,
+                ):
+                    for name in ("DEPLOY_MODE", "PORT", "WEBSITES_PORT", "MCP_API_KEYS"):
+                        os.environ.pop(name, None)
+                    serve.main()
+                    self.assertEqual(os.environ["MCP_API_KEYS"], "k")
+            finally:
+                os.chdir(cwd)
+        run_http.assert_called_once_with(8131)
+
+
+class TestGetUsers(unittest.IsolatedAsyncioTestCase):
+    """fairsharing_get_users: public profile fields only (upstream issue #2 follow-up)."""
+
+    @staticmethod
+    def _user(uid, n_records, orcid="0000-0001-5306-5690", deactivated=False):
+        return {
+            "user": {
+                "id": uid,
+                "username": f"user{uid}",
+                "orcid": orcid,
+                "deactivated": deactivated,
+                "maintainedRecords": [
+                    {
+                        "id": 1000 + i,
+                        "name": f"Record {i}",
+                        "abbreviation": "R" if i == 0 else None,
+                        "registry": "Database",
+                        "type": "repository",
+                        "status": "ready",
+                    }
+                    for i in range(n_records)
+                ],
+            }
+        }
+
+    def _client(self, responses):
+        client = MagicMock()
+
+        async def query(q, variables):
+            value = responses[variables["id"]]
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        client.query = AsyncMock(side_effect=query)
+        return client
+
+    def test_query_requests_only_safe_fields(self):
+        from fairsharing_mcp.queries import GET_USER_QUERY
+
+        body = GET_USER_QUERY.split("user(id: $id)")[1]
+        fields = set(re.findall(r"[A-Za-z_]+", body))
+        self.assertEqual(
+            fields,
+            {
+                "id",
+                "username",
+                "orcid",
+                "deactivated",
+                "maintainedRecords",
+                "name",
+                "abbreviation",
+                "registry",
+                "type",
+                "status",
+            },
+        )
+        self.assertIn("$id: Int!", GET_USER_QUERY)  # the API's user(id:) takes Int!
+
+    async def test_single_user_lists_every_record(self):
+        from fairsharing_mcp.constants import MAX_USER_RECORDS_SHOWN
+        from fairsharing_mcp.tools.records import get_users
+
+        n = MAX_USER_RECORDS_SHOWN + 5
+        with patch(
+            "fairsharing_mcp.app.get_client", return_value=self._client({7: self._user(7, n)})
+        ):
+            data = json.loads(await get_users([7], output_format="json"))
+            md = await get_users([7])
+        u = data["users"][0]
+        self.assertEqual(u["maintained_record_count"], n)
+        self.assertEqual(len(u["maintained_records"]), n)
+        self.assertIsNone(data["records_shown_per_user"])
+        self.assertEqual(u["orcid_url"], "https://orcid.org/0000-0001-5306-5690")
+        self.assertIn("## user7 (user 7)", md)
+        self.assertIn("Record 0 (R)", md)
+        self.assertNotIn("Showing", md)
+
+    async def test_several_users_capped_with_exact_count_and_remedy(self):
+        from fairsharing_mcp.constants import MAX_USER_RECORDS_SHOWN
+        from fairsharing_mcp.tools.records import get_users
+
+        responses = {
+            7: self._user(7, MAX_USER_RECORDS_SHOWN + 3),
+            8: self._user(8, 0, orcid=None, deactivated=True),
+        }
+        with patch("fairsharing_mcp.app.get_client", return_value=self._client(responses)):
+            data = json.loads(await get_users([7, 8, 7], output_format="json"))
+            md = await get_users([7, 8])
+        by_id = {u["id"]: u for u in data["users"]}
+        self.assertEqual(len(data["users"]), 2)  # duplicate ID fetched once
+        self.assertEqual(by_id[7]["maintained_record_count"], MAX_USER_RECORDS_SHOWN + 3)
+        self.assertEqual(len(by_id[7]["maintained_records"]), MAX_USER_RECORDS_SHOWN)
+        self.assertEqual(by_id[8]["maintained_records"], [])  # empty is [], not omitted
+        self.assertTrue(by_id[8]["deactivated"])
+        self.assertIsNone(by_id[8]["orcid_url"])
+        self.assertIn(
+            f"_Showing {MAX_USER_RECORDS_SHOWN} of {MAX_USER_RECORDS_SHOWN + 3} maintained records.",
+            md,
+        )
+        self.assertIn("user_ids=[7] alone", md)
+        self.assertIn("**Account deactivated:** yes", md)
+        self.assertIn("**ORCID:** Not recorded", md)
+
+    async def test_not_found_and_failures_reported(self):
+        from fairsharing_mcp.tools.records import get_users
+
+        responses = {
+            7: self._user(7, 1),
+            9: FAIRsharingError("GraphQL errors: record not found"),
+            10: FAIRsharingError("Server error: 502"),
+        }
+        with patch("fairsharing_mcp.app.get_client", return_value=self._client(responses)):
+            data = json.loads(await get_users([7, 9, 10], output_format="json"))
+            md = await get_users([7, 9, 10])
+        self.assertEqual(data["not_found_ids"], [9])
+        self.assertEqual(len(data["failed"]), 1)
+        self.assertIn("10:", data["failed"][0])
+        self.assertIn("**Not found:** 9", md)
+        self.assertIn("**Could not fetch:**", md)
+
+    async def test_auth_error_is_surfaced(self):
+        from fairsharing_mcp.tools.records import get_users
+
+        with patch(
+            "fairsharing_mcp.app.get_client",
+            return_value=self._client({7: FAIRsharingAuthError("Invalid API key")}),
+        ):
+            result = await get_users([7])
+        self.assertIn("Invalid API key", result)
+
+    def test_instructions_point_to_tool(self):
+        from fairsharing_mcp.app import FAIRSHARING_INSTRUCTIONS
+
+        self.assertIn("fairsharing_get_users", FAIRSHARING_INSTRUCTIONS)
+
+
+class TestAdoptionDatabaseCategories(unittest.IsolatedAsyncioTestCase):
+    """Databases are counted per relationship; standards never count as databases."""
+
+    @staticmethod
+    def _assoc(i, registry, label, status="ready"):
+        return {
+            "fairsharingRecord": {
+                "id": i,
+                "name": f"R{i}",
+                "abbreviation": "",
+                "registry": registry,
+                "type": "",
+                "status": status,
+            },
+            "recordAssocLabel": label,
+        }
+
+    def _record(self):
+        incoming = [
+            self._assoc(1, "Database", "implements"),
+            self._assoc(2, "Database", "implements", "deprecated"),
+            self._assoc(2, "Database", "outputs", "deprecated"),  # same db, two links
+            self._assoc(3, "Database", "outputs"),
+            self._assoc(4, "Database", "related_to"),
+            self._assoc(5, "Standard", "implements"),  # a standard, not a database
+            self._assoc(6, "Policy", "recommends"),
+        ]
+        return {
+            "fairsharingRecord": {
+                "id": 18,
+                "name": "SBML",
+                "abbreviation": "SBML",
+                "registry": "Standard",
+                "status": "ready",
+                "recordAssociations": [],
+                "reverseRecordAssociations": incoming,
+            }
+        }
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_json_counts(self, mock_get_client):
+        mock_get_client.return_value.query = AsyncMock(return_value=self._record())
+        data = json.loads(await analyze_standard_adoption(18, output_format="json"))
+        self.assertEqual(
+            data["database_link_counts"],
+            {
+                "implements": 2,
+                "outputs": 2,
+                "related_to_or_other": 1,
+                "distinct_adopting_databases": 3,
+                "distinct_linked_databases": 4,
+            },
+        )
+        self.assertEqual([d["id"] for d in data["implementing_databases"]], [1, 2])
+        self.assertEqual([d["id"] for d in data["outputting_databases"]], [2, 3])
+        self.assertEqual([d["id"] for d in data["related_databases"]], [4])
+        self.assertEqual([s["id"] for s in data["related_standards"]], [5])
+
+    @patch("fairsharing_mcp.app.get_client")
+    async def test_markdown_states_each_relationship(self, mock_get_client):
+        mock_get_client.return_value.query = AsyncMock(return_value=self._record())
+        md = await analyze_standard_adoption(18)
+        self.assertIn("**4 distinct databases** link to this record", md)
+        self.assertIn("2 implement it, 2 output it, 1 are only related to it", md)
+        self.assertIn("### Outputting (2)", md)
+        self.assertIn("3 distinct databases adopt it", md)
+
+
+class TestChatWelcomeMessage(unittest.TestCase):
+    """The chat introduces itself, without the welcome entering the model's history."""
+
+    def test_welcome_wording(self):
+        from clients.welcome import WELCOME_MESSAGE
+
+        self.assertTrue(WELCOME_MESSAGE.startswith("Hi! I'm FRED"))
+        self.assertIn("FIONA", WELCOME_MESSAGE)
+        self.assertIn("https://fairsharing.org/", WELCOME_MESSAGE)
+        self.assertIn("mailto:contact@fairsharing.org", WELCOME_MESSAGE)
+
+    def test_app_shows_welcome_outside_history(self):
+        src = (pathlib.Path(__file__).resolve().parent.parent / "clients" / "app.py").read_text()
+        self.assertIn("st.markdown(WELCOME_MESSAGE)", src)
+        self.assertNotIn("WELCOME_MESSAGE})", src)  # never appended to messages
+
+
+class TestRecordedFieldsSurfaced(unittest.TestCase):
+    """Fields that exist in the metadata blob reach the output (they were once dropped)."""
+
+    DB = {
+        "id": 1845,
+        "name": "ArrayExpress",
+        "registry": "Database",
+        "createdAt": "2014-11-04T15:23:40Z",
+        "metadata": {
+            "year_creation": 2003,
+            "data_access_for_pre_publication_review": "yes",
+            "data_access_condition": {"type": "open"},
+            "data_versioning": "no",
+            "data_preservation_policy": {"name": "Preservation", "url": "https://x.org/p"},
+        },
+    }
+    POLICY = {
+        "id": 3457,
+        "name": "Wellcome policy",
+        "registry": "Policy",
+        "metadata": {
+            "data_availability_statement": {"required": "yes", "notes": "Must include a DAS."},
+            "sharing_data": {"mandated_data_sharing": "suggested", "notes": "Share data."},
+            "data_citation": {"value": "no"},
+        },
+    }
+
+    def test_record_details_include_conditions_and_year(self):
+        from fairsharing_mcp.formatters import extract_record_details
+
+        d = extract_record_details(dict(self.DB))
+        self.assertEqual(d["year_creation"], 2003)
+        values = {c["field"]: c["value"] for c in d["recorded_conditions"]}
+        self.assertEqual(values["data_access_for_pre_publication_review"], "yes")
+        self.assertEqual(values["data_access_condition"], "open")
+        self.assertEqual(values["data_versioning"], "no")
+        self.assertEqual(values["data_preservation_policy"], "Preservation (https://x.org/p)")
+
+    def test_record_detail_markdown(self):
+        from fairsharing_mcp.formatters import format_record_detail
+
+        md = format_record_detail(dict(self.DB))
+        self.assertIn("Access for pre-publication review:** yes", md)
+        self.assertIn("Year the resource was created:** 2003", md)
+        self.assertIn("Added to FAIRsharing:** 2014-11-04", md)
+
+    def test_policy_shows_required_level_and_wording(self):
+        from fairsharing_mcp.formatters import format_policy_detail
+        from fairsharing_mcp.helpers import extract_policy_mandates
+
+        record, _ = extract_policy_mandates(json.loads(json.dumps(self.POLICY)))
+        md = format_policy_detail(record)
+        self.assertIn("| Data Availability Statement | required: yes |", md)
+        self.assertIn("Policy Wording (as recorded)", md)
+        self.assertIn("mandated data sharing: suggested", md)
+        self.assertIn("Must include a DAS.", md)
+
+
+class TestSkillLibrary(unittest.TestCase):
+    """The bundled SKILL.md files are well-formed and only name real tools."""
+
+    def setUp(self):
+        from fairsharing_mcp.skill_library import load_skills
+
+        load_skills.cache_clear()
+        self.skills = load_skills()
+
+    def _tool_names(self):
+        import asyncio
+
+        import fairsharing_mcp.tools  # noqa: F401
+        from fairsharing_mcp.app import mcp
+
+        return {t.name for t in asyncio.run(mcp.list_tools())}
+
+    def test_expected_skills_present(self):
+        self.assertEqual(
+            set(self.skills),
+            {"registry-counting", "policy-dmp", "curation-audit", "resource-evaluation"},
+        )
+
+    def test_skills_have_description_and_body(self):
+        for skill in self.skills.values():
+            self.assertGreater(len(skill.description), 80, skill.name)
+            self.assertIn("## ", skill.body, skill.name)
+
+    def test_allowed_tools_and_core_tools_exist(self):
+        from fairsharing_mcp.skill_library import CORE_TOOLS
+
+        names = self._tool_names()
+        self.assertFalse(CORE_TOOLS - names, "core tools missing from the server")
+        for skill in self.skills.values():
+            self.assertFalse(set(skill.tools) - names, f"{skill.name} names unknown tools")
+
+    def test_index_lists_every_skill(self):
+        from fairsharing_mcp.skill_library import skills_index
+
+        index = skills_index(slim=True)
+        for name in self.skills:
+            self.assertIn(f"**{name}**", index)
+        self.assertIn("specialist tools", index)
+        self.assertNotIn("specialist tools", skills_index(slim=False))
+
+    def test_parse_rejects_mismatched_name(self):
+        import tempfile
+
+        from fairsharing_mcp.skill_library import parse_skill
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "good-name" / "SKILL.md"
+            path.parent.mkdir()
+            path.write_text("---\nname: other-name\ndescription: x\n---\nbody")
+            with self.assertRaises(ValueError):
+                parse_skill(path)
+
+    def test_server_instructions_point_to_skills(self):
+        from fairsharing_mcp.app import FAIRSHARING_INSTRUCTIONS
+
+        self.assertIn("fairsharing_list_skills", FAIRSHARING_INSTRUCTIONS)
+        self.assertIn("fairsharing_get_skill", FAIRSHARING_INSTRUCTIONS)
+
+
+class TestSkillTools(unittest.IsolatedAsyncioTestCase):
+    async def test_list_skills_markdown_and_json(self):
+        from fairsharing_mcp.tools.skills import list_skills
+
+        md = await list_skills()
+        self.assertIn("registry-counting", md)
+        self.assertIn("fairsharing_get_skill", md)
+        data = json.loads(await list_skills(output_format="json"))
+        self.assertEqual(len(data["skills"]), 4)
+        self.assertTrue(all({"name", "description", "tools"} <= set(s) for s in data["skills"]))
+
+    async def test_get_skill_known_and_unknown(self):
+        from fairsharing_mcp.tools.skills import get_skill_tool
+
+        md = await get_skill_tool("policy-dmp")
+        self.assertTrue(md.startswith("# Skill: policy-dmp"))
+        self.assertIn("Specialist tools for this skill", md)
+        data = json.loads(await get_skill_tool("Policy-DMP ", output_format="json"))
+        self.assertEqual(data["name"], "policy-dmp")
+        self.assertIn("instructions", data)
+        self.assertIn("Unknown skill", await get_skill_tool("nope"))
+        self.assertIn("available", json.loads(await get_skill_tool("nope", output_format="json")))
+
+
+class TestFairsharingAsk(unittest.IsolatedAsyncioTestCase):
+    """fairsharing_ask is opt-in, hides itself from its own agent and respects its budget."""
+
+    def test_not_registered_by_default(self):
+        import asyncio
+
+        from fairsharing_mcp.app import mcp
+        from fairsharing_mcp.tools import ask
+
+        with patch.dict(os.environ, {"FAIRSHARING_ASK_ENABLED": ""}):
+            self.assertFalse(ask.ask_enabled())
+        names = {t.name for t in asyncio.run(mcp.list_tools())}
+        if not ask.ask_enabled():
+            self.assertNotIn("fairsharing_ask", names)
+
+    def test_visibility_core_skills_and_hidden(self):
+        from fairsharing_mcp.tools.ask import _AskRun
+
+        run = _AskRun()
+        self.assertTrue(run.visible("fairsharing_search_records"))
+        self.assertFalse(run.visible("fairsharing_get_users"))
+        self.assertFalse(run.visible("fairsharing_ask"))
+        self.assertFalse(run.visible("fairsharing_get_skill"))
+        run.loaded.append("curation-audit")
+        self.assertTrue(run.visible("fairsharing_get_users"))
+        self.assertFalse(run.visible("fairsharing_ask"))
+
+    def test_content_to_text(self):
+        from fairsharing_mcp.tools.ask import _content_to_text
+
+        block = MagicMock()
+        block.text = "hello"
+        self.assertEqual(_content_to_text([block, block]), "hello\nhello")
+        self.assertEqual(_content_to_text(([block], {"x": 1})), "hello")
+        self.assertEqual(json.loads(_content_to_text({"a": 1})), {"a": 1})
+
+    async def test_without_llm_key_reports_not_configured(self):
+        from fairsharing_mcp.tools.ask import fairsharing_ask
+
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+            self.assertIn("not configured", await fairsharing_ask("What is GenBank?"))
+
+    async def test_timeout_returns_guidance(self):
+        import asyncio
+        import sys
+        import types
+
+        from fairsharing_mcp.tools import ask
+
+        async def slow_run(*args, **kwargs):
+            await asyncio.sleep(5)
+
+        fake_agents = types.SimpleNamespace(
+            Runner=types.SimpleNamespace(run=slow_run), set_tracing_disabled=lambda flag: None
+        )
+        env = {"OPENAI_API_KEY": "test", "FAIRSHARING_ASK_TIMEOUT_SECONDS": "10"}
+        with (
+            patch.dict(os.environ, env),
+            patch.dict(sys.modules, {"agents": fake_agents}),
+            patch.object(ask, "_build_agent", AsyncMock(return_value=object())),
+            patch.object(
+                ask, "_int_env", side_effect=lambda n, d, lo, hi: 0.05 if "TIMEOUT" in n else d
+            ),
+        ):
+            result = await ask.fairsharing_ask("Compare every policy in FAIRsharing")
+        self.assertIn("could not be answered within", result)
 
 
 if __name__ == "__main__":
