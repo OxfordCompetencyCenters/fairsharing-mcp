@@ -128,7 +128,7 @@ server.py
 
 `app.py` must **never** import from `tools/`. All tool modules import `app.get_client()` at call time (not at import time). This enables:
 
-1. **Clean registration**: `tools/__init__.py` imports all 12 modules, triggering `@mcp.tool()` decorators
+1. **Clean registration**: `tools/__init__.py` imports all 14 modules (`ask.py` registers its tool only when `FAIRSHARING_ASK_ENABLED=true`), triggering `@mcp.tool()` decorators
 2. **Single mock target**: Every test that reaches the API patches one location — `fairsharing_mcp.app.get_client` (four input-validation tests do not patch it; see 10.6)
 3. **No import cycles**: The `_compute_quality_for_record()` helper lives in `tools/quality.py` (not `helpers.py`) specifically to avoid a tools → helpers → tools dependency cycle
 
@@ -1078,7 +1078,8 @@ clients/
 
 ### 11.2 MCP Client Configuration
 
-Add to your MCP client's configuration (e.g., Claude Desktop `claude_desktop_config.json`):
+**Local (stdio):** the client starts the server itself. Add to your MCP client's
+configuration (e.g., Claude Desktop `claude_desktop_config.json`):
 
 ```json
 {
@@ -1094,6 +1095,19 @@ Add to your MCP client's configuration (e.g., Claude Desktop `claude_desktop_con
 }
 ```
 
+**Remote (Streamable HTTP):** connect to a deployed server, e.g. the production one at
+`https://mcp.fairsharing.org/mcp`, with a key from `MCP_API_KEYS` (see 11.3b). For
+example, VS Code `mcp.json`:
+
+```json
+{ "servers": { "fairsharing": {
+    "type": "http",
+    "url": "https://mcp.fairsharing.org/mcp",
+    "headers": { "X-API-Key": "<key>" } } } }
+```
+
+Setups for Copilot Studio and Codex are in 11.3c.
+
 ### 11.3 Deployment and CI
 
 There are **no GitHub Actions workflows** in the repository. The earlier workflows were
@@ -1105,6 +1119,10 @@ Deployment Center") and `.github/workflows/main_fairsharing.yml` in commit `3251
 - **`startup.sh`** installs `requirements.txt` and the package, then runs
   `python -m fairsharing_mcp.serve` (see 11.3b). By default this serves **both** the chat UI
   and the MCP endpoint from one App Service on port 8000.
+- **Production** (`https://mcp.fairsharing.org`) runs on FAIRsharing's own Linux server,
+  not Azure: systemd + nginx, deployed from `main` (see 11.3b, "Production setup").
+  Test changes locally and merge them into `main` before they are deployed; the server
+  should not run unmerged feature branches.
 - **CI checks:** GitHub CodeQL *default setup* (configured in the repository settings, not
   a workflow file) runs on pull requests. **Nothing runs the test suite or ruff
   automatically** — run them locally before merging (see 10.6).
@@ -1182,6 +1200,26 @@ variables.
    must not travel over plain HTTP outside the server.
 4. Restart the service after changing `.env`.
 
+**Production setup at `mcp.fairsharing.org`** (confirmed December 2026):
+
+- A systemd service runs, from `/home/fairsharing/fairsharing-mcp`:
+  `ExecStart=/bin/bash -lc 'cd /home/fairsharing/fairsharing-mcp && . ./.venv/bin/activate && uv run --extra chat python -m fairsharing_mcp.serve'`.
+  It does **not** use `startup.sh`, which is written for Azure and runs `pip install` on
+  every start. Previously the service ran `streamlit run clients/app.py`, which serves the
+  chat but no `/mcp`.
+- `.env` sets `PORT=8000` and `MCP_API_KEYS`; `DEPLOY_MODE` is unset (so `both`).
+- nginx's `proxy_pass` points at port **8000** (the combined server), not 8501. Pointing it
+  at 8501 sends every path, including `/mcp`, to Streamlit: `/mcp` then returns the chat
+  page to a GET and **405** to an MCP POST. The nginx block also needs the WebSocket upgrade
+  headers (for the chat) and `proxy_buffering off;` (so MCP responses stream).
+- `--extra chat` matters: without it `uv` does not install `openai-agents`, and an old
+  version left over from a manual install fails with "InputTokensDetails cache_write_tokens
+  Field required" once `openai` is newer.
+- Updating: `git checkout main && git pull && uv sync --extra chat`, then restart the
+  service (`systemctl --user restart <name>`, or the `sudo` system form).
+- Check: `curl -i -X POST https://mcp.fairsharing.org/mcp` returns **401** with
+  "Missing or invalid API key"; the chat at `/` answers a question.
+
 **Connecting Copilot Studio (Research Companion Copilot):** in the agent → **Tools →
 Add a tool → New tool → Model Context Protocol**. Fill in Server name, Server description
 and **Server URL** = `https://<your-app>.azurewebsites.net/mcp`. For Authentication choose
@@ -1198,7 +1236,9 @@ Copilot question then spends **our** LLM key and FAIRsharing request budget: wat
 Copilot agent's instructions.
 
 **Rotating a key:** set `MCP_API_KEYS=<new>,<old>`, update every client to `<new>`, then
-set `MCP_API_KEYS=<new>`.
+set `MCP_API_KEYS=<new>`. Giving each client (Copilot, Codex, …) its own key lets you
+revoke one without affecting the others.
+
 - The launcher depends on `websockets` (bounded `<18`, matching Streamlit). It never imports
   Streamlit or `clients/`; the UI is a separate process.
 
@@ -1216,6 +1256,43 @@ serves the chat at `/` and the MCP endpoint at `/mcp`. Per app:
 - To consolidate on one App Service later, point the second custom domain at the first app
   and retire the second. Nothing in this repository needs to change for that.
 - `MCP_TRANSPORT` is now ignored by `startup.sh`; only `DEPLOY_MODE` selects the mode.
+
+### 11.3c Connecting Copilot Studio and Codex
+
+**Copilot Studio (Research Practice Companion).** The connection is set up as in 11.3b
+(API key, Header, `X-API-Key`). Two things to know:
+
+- **Copilot Studio uses at most 70 tools from one MCP server** and silently drops the rest
+  (the activity trace shows `"reasonCode":"LimitTools"`). The server lists 100, and the
+  dropped ones included core tools such as `search_records` and `get_record`, so the bot
+  answered from memory. Fix used on the Research Practice Companion: on the tool's page,
+  turn **Allow all** off and switch off these 32 tools, leaving 68 (every core and skill
+  tool stays on): `get_record_graph`, `analyze_transitive_impact`,
+  `suggest_graph_starting_points`, `find_record_connections`, `find_graph_hubs`,
+  `get_relationship_types`, `trace_influence_chain`, `detect_circular_dependencies`,
+  `find_semantic_path`, `compute_pagerank`, `detect_communities`, `find_similar_records`,
+  `find_multiple_paths`, `find_cross_graph_path`, `find_path_across_graphs`,
+  `compute_betweenness_centrality`, `analyze_path_criticality`,
+  `find_dependency_clusters`, `analyze_graph_comprehensive`, `explore_expanded_graph`,
+  `build_topic_graph`, `compare_collections`, `list_domains`, `search_domains`,
+  `get_domain`, `list_taxonomies`, `search_taxonomies`, `analyze_taxonomy_landscape`,
+  `recommend_tools`, `suggest_workflow`, `check_api_health`, `find_databases_by_standard`
+  (all prefixed `fairsharing_`). Then **Save** and **Publish**.
+- With **Allow all** off, tools added to the server later start **switched off** in Copilot
+  Studio, and only 2 more fit under 70. Switch one off for each one switched on.
+- Copilot cites only its knowledge sources, never tool output. Tell it in the agent's
+  instructions to use the FAIRsharing tool for FAIRsharing questions and to cite the
+  record link from the tool result.
+
+**Codex.** Settings → MCP servers → **Connect to a custom MCP**: Name `fairsharing`, Type
+**Streamable HTTP**, URL `https://mcp.fairsharing.org/mcp`, then **either** a header
+`X-API-Key` = the key **or** "Bearer token env var" = the name of an environment variable
+holding the key (the server accepts `Authorization: Bearer`). Use only one of the two: an
+env var that is not set can break the connection. A header stores the key in Codex's
+settings in plain text.
+
+In both cases the client's own model calls our tools, so **our OpenAI key is not used**
+unless `fairsharing_ask` is enabled and called.
 
 ### 11.3a Committed build artifacts
 
