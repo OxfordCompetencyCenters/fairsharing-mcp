@@ -1,0 +1,25 @@
+[project]
+name = "fairsharing-mcp-mini"
+version = "0.1.0"
+description = "Teaching version of the FAIRsharing MCP server: 5 Python files, at most 75 lines each"
+requires-python = ">=3.10"
+dependencies = [
+    "mcp[cli]>=1.28.1,<2.0.0",
+    "httpx>=0.28.1,<1.0.0",
+    "python-dotenv>=1.2.2",
+]
+
+[tool.uv]
+package = false  # five flat modules run from this folder; nothing to install
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP"]
+
+[tool.ruff.format]
+# Off on purpose: the files are laid out by hand to stay readable within 75 lines each.
+# `ruff check` still applies.
+exclude = ["*.py"]
