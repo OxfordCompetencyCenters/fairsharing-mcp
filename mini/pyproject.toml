@@ -1,7 +1,7 @@
 [project]
 name = "fairsharing-mcp-mini"
 version = "0.1.0"
-description = "Teaching version of the FAIRsharing MCP server: one file, two tools, under 20 lines of code"
+description = "Teaching version of the FAIRsharing MCP server: 6 files, at most 20 lines of code each, 2 tools"
 requires-python = ">=3.10"
 dependencies = [
     "mcp[cli]>=1.28.1,<2.0.0",
@@ -9,8 +9,12 @@ dependencies = [
 ]
 
 [tool.uv]
-package = false  # one file run from this folder; nothing to install
+package = false  # flat modules run from this folder; nothing to install
 
 [tool.ruff]
 target-version = "py310"
 line-length = 130  # long lines keep each GraphQL query on one line
+
+[tool.ruff.format]
+# Off on purpose: each file is laid out by hand to stay within 20 lines of code. `ruff check` still applies.
+exclude = ["*.py"]
